@@ -1,0 +1,8 @@
+{
+  "name": "MOSSL 2026",
+  "description": "Masvingo Organized Social Soccer League Fixture Generator & Stats Tracker",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
