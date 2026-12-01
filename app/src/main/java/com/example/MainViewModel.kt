@@ -334,6 +334,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val currentWeekState: StateFlow<Int> = _currentWeekState.asStateFlow()
 
     private val prefs = application.getSharedPreferences("mossl_app_prefs", Context.MODE_PRIVATE)
+    private val archivePrefs = application.getSharedPreferences("mossl_season_archives", Context.MODE_PRIVATE)
+
+    private val _seasonArchivesState = MutableStateFlow(
+        deserializeSeasonArchives(archivePrefs.getString("archives_json", null))
+    )
+    val seasonArchivesState: StateFlow<List<SeasonArchiveSnapshot>> = _seasonArchivesState.asStateFlow()
+
+    fun deleteSeasonArchive(archiveId: String) {
+        val updated = _seasonArchivesState.value.filterNot { it.id == archiveId }
+        _seasonArchivesState.value = updated
+        archivePrefs.edit().putString("archives_json", serializeSeasonArchives(updated)).apply()
+    }
 
     // Last shared week in ShareView (persisted across sessions)
     private val _lastSharedWeekState = MutableStateFlow(
@@ -346,6 +358,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         normalizeSeasonName(prefs.getString("season_name", DEFAULT_SEASON_NAME) ?: DEFAULT_SEASON_NAME)
     )
     val seasonNameState: StateFlow<String> = _seasonNameState.asStateFlow()
+
+    // Light / Dark theme preference (persisted across sessions)
+    private val _isDarkThemeState = MutableStateFlow(
+        prefs.getBoolean("is_dark_theme", true)
+    )
+    val isDarkThemeState: StateFlow<Boolean> = _isDarkThemeState.asStateFlow()
+
+    fun setDarkTheme(isDark: Boolean) {
+        _isDarkThemeState.value = isDark
+        prefs.edit().putBoolean("is_dark_theme", isDark).apply()
+    }
+
+    fun toggleTheme() {
+        setDarkTheme(!_isDarkThemeState.value)
+    }
 
     fun updateSeasonName(newName: String) {
         val normalized = normalizeSeasonName(newName)
@@ -446,6 +473,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 val resolvedHGoals = pm.hGoals ?: if (existing.week == pm.week) existing.hGoals else null
                                 val resolvedAGoals = pm.aGoals ?: if (existing.week == pm.week) existing.aGoals else null
                                 val resolvedAbandoned = if (pm.hGoals != null) false else if (existing.week == pm.week) existing.isAbandoned else false
+                                val resolvedWalkover = if (pm.hGoals != null) false else if (existing.week == pm.week) existing.isWalkover else false
                                 val resolvedRefId = existing.refereeId ?: defaultRefId
 
                                 val updated = existing.copy(
@@ -454,6 +482,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     hGoals = resolvedHGoals,
                                     aGoals = resolvedAGoals,
                                     isAbandoned = resolvedAbandoned,
+                                    isWalkover = resolvedWalkover,
                                     refereeId = resolvedRefId
                                 )
                                 if (updated != existing) {
@@ -606,6 +635,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val schedule = generateDoubleRoundRobinSeason(currentTeams)
             if (schedule.weeks.isEmpty()) return@launch
 
+            // Automatically save a read-only Season Archive snapshot before resetting fixtures
+            val oldMatches = repository.allMatches.first()
+            val currentScorers = statsState.value.first
+            val snapshot = buildSeasonArchiveSnapshot(
+                seasonName = _seasonNameState.value,
+                teams = currentTeams,
+                matches = oldMatches,
+                scorers = currentScorers
+            )
+            if (snapshot != null) {
+                val updatedArchives = listOf(snapshot) + _seasonArchivesState.value
+                _seasonArchivesState.value = updatedArchives
+                archivePrefs.edit().putString("archives_json", serializeSeasonArchives(updatedArchives)).apply()
+            }
+
             if (!newSeasonName.isNullOrBlank()) {
                 updateSeasonName(newSeasonName)
             }
@@ -694,6 +738,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // Reschedule a postponed or unplayed fixture to a new date (and optionally clear postponed flag)
+    fun rescheduleMatch(matchId: Int, newDateStr: String, clearPostponed: Boolean = true) {
+        viewModelScope.launch {
+            val match = repository.allMatches.first().find { it.id == matchId }
+            if (match != null) {
+                repository.updateMatch(
+                    match.copy(
+                        dateStr = newDateStr.trim(),
+                        isPostponed = if (clearPostponed) false else match.isPostponed
+                    )
+                )
+            }
+        }
+    }
+
     // Referees panel
     fun addReferee(name: String) {
         viewModelScope.launch {
@@ -716,6 +775,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         abandonedMinute: Int? = null,
         isPostponed: Boolean = false,
         isNoResult: Boolean = false,
+        isWalkover: Boolean = false,
         scorers: List<Scorer>,
         yellows: List<Card>,
         reds: List<Card>,
@@ -732,6 +792,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         abandonedMinute = if (isAbandoned) abandonedMinute else null,
                         isPostponed = isPostponed,
                         isNoResult = isNoResult,
+                        isWalkover = isWalkover,
                         scorersRaw = MatchConverters.scorersToString(scorers),
                         yellowsRaw = MatchConverters.cardsToString(yellows),
                         redsRaw = MatchConverters.cardsToString(reds),
@@ -755,6 +816,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         abandonedMinute = null,
                         isPostponed = false,
                         isNoResult = false,
+                        isWalkover = false,
                         scorersRaw = if (clearStatsToo) "" else match.scorersRaw,
                         yellowsRaw = if (clearStatsToo) "" else match.yellowsRaw,
                         redsRaw = if (clearStatsToo) "" else match.redsRaw,
@@ -863,7 +925,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val allMatches = repository.allMatches.first()
 
             val matchLoggedGoals = allMatches
-                .filter { it.hGoals != null && !it.isAbandoned }
+                .filter { it.isStandardResult || it.isAbandoned }
                 .sumOf { m ->
                     MatchConverters.stringToScorers(m.scorersRaw).count { s ->
                         s.name.trim().equals(name.trim(), ignoreCase = true) &&
@@ -935,6 +997,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             abandonedMinute = null,
                             isPostponed = false,
                             isNoResult = false,
+                            isWalkover = false,
                             scorersRaw = "",
                             yellowsRaw = "",
                             redsRaw = "",
@@ -948,7 +1011,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val newYellowsRaw = if (u.yellows.isNotEmpty()) MatchConverters.cardsToString(u.yellows) else match.yellowsRaw
                     val newRedsRaw = if (u.reds.isNotEmpty()) MatchConverters.cardsToString(u.reds) else match.redsRaw
                     val newMotm = if (u.motm.isNotBlank()) u.motm else match.motm
-                    val clearEvents = u.isPostponed || u.isNoResult
+                    val clearEvents = u.isPostponed || u.isNoResult || u.isWalkover
 
                     repository.updateMatch(
                         match.copy(
@@ -958,6 +1021,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             abandonedMinute = if (u.isAbandoned) u.abandonedMinute else null,
                             isPostponed = u.isPostponed,
                             isNoResult = u.isNoResult,
+                            isWalkover = u.isWalkover,
                             scorersRaw = if (clearEvents) "" else newScorersRaw,
                             yellowsRaw = if (clearEvents) "" else newYellowsRaw,
                             redsRaw = if (clearEvents) "" else newRedsRaw,
@@ -1005,7 +1069,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 if (replaceTotal) {
                     val matchLoggedGoals = allMatches
-                        .filter { it.hGoals != null && !it.isAbandoned }
+                        .filter { it.isStandardResult || it.isAbandoned }
                         .sumOf { m ->
                             MatchConverters.stringToScorers(m.scorersRaw).count { s ->
                                 val sTeamCanonical = TextImportParser.resolveTeamName(s.team, allTeams) ?: s.team.trim()
@@ -1183,11 +1247,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 fun computeDefaultSeasonWeek(matches: List<MatchEntity>): Int {
     if (matches.isEmpty()) return 1
     val maxPlayedWeek = matches
-        .filter { it.hGoals != null || it.isAbandoned || it.isNoResult }
+        .filter { it.hGoals != null || it.isAbandoned || it.isNoResult || it.isWalkover }
         .maxOfOrNull { it.week }
     if (maxPlayedWeek != null) {
         val weekMatches = matches.filter { it.week == maxPlayedWeek }
-        val playedCount = weekMatches.count { it.hGoals != null || it.isAbandoned || it.isNoResult }
+        val playedCount = weekMatches.count { it.hGoals != null || it.isAbandoned || it.isNoResult || it.isWalkover }
         val isEarlyInProgress = weekMatches.isNotEmpty() && playedCount < (weekMatches.size + 1) / 2
         return if (isEarlyInProgress) {
             maxPlayedWeek
@@ -1210,7 +1274,7 @@ fun computeDefaultShareWeek(
     if (matches.isEmpty()) return currentViewingWeek.coerceIn(1, 38)
 
     val maxPlayedWeek = matches
-        .filter { it.hGoals != null || it.isAbandoned || it.isNoResult }
+        .filter { it.hGoals != null || it.isAbandoned || it.isNoResult || it.isWalkover }
         .maxOfOrNull { it.week }
 
     if (msgType == "results") {
@@ -1224,7 +1288,7 @@ fun computeStandings(matches: List<MatchEntity>, teams: List<TeamEntity>): List<
     val map = teams.associate { it.name to StandingRow(it.id, it.name, 0, 0, 0, 0, 0, 0, 0, 0) }.toMutableMap()
 
     matches.forEach { m ->
-        if (m.isStandardResult) {
+        if (m.countsForStandingsScoreline) {
             val h = map[m.homeTeamName] ?: StandingRow(m.homeTeamId, m.homeTeamName, 0, 0, 0, 0, 0, 0, 0, 0)
             val a = map[m.awayTeamName] ?: StandingRow(m.awayTeamId, m.awayTeamName, 0, 0, 0, 0, 0, 0, 0, 0)
 
@@ -1270,6 +1334,37 @@ fun computeStandings(matches: List<MatchEntity>, teams: List<TeamEntity>): List<
             .thenByDescending { it.goalDifference }
             .thenByDescending { it.goalsFor }
             .thenBy { it.name.lowercase() }
+    )
+}
+
+data class GamesInHandSummary(
+    val postponed: List<MatchEntity>,
+    val abandoned: List<MatchEntity>,
+    val notPlayed: List<MatchEntity>,
+    val allGamesInHand: List<MatchEntity>
+)
+
+/**
+ * Returns Games in Hand (postponed, abandoned, and unplayed fixtures) from [throughWeek] and below,
+ * excluding upcoming future fixtures with week > [throughWeek].
+ */
+fun computeGamesInHand(matches: List<MatchEntity>, throughWeek: Int): GamesInHandSummary {
+    val eligible = matches
+        .filter { it.week <= throughWeek }
+        .sortedWith(compareBy({ it.week }, { it.dateStr }, { it.id }))
+    val postponed = eligible.filter { it.isPostponed }
+    val abandoned = eligible.filter { it.isAbandoned }
+    val notPlayed = eligible.filter {
+        !it.isPostponed && !it.isAbandoned && !it.isNoResult && !it.isWalkover && it.hGoals == null
+    }
+    val allGamesInHand = eligible.filter {
+        it.isPostponed || it.isAbandoned || (!it.isNoResult && !it.isWalkover && it.hGoals == null)
+    }
+    return GamesInHandSummary(
+        postponed = postponed,
+        abandoned = abandoned,
+        notPlayed = notPlayed,
+        allGamesInHand = allGamesInHand
     )
 }
 
@@ -1336,6 +1431,7 @@ fun exportBackupJson(
             put("abandonedMinute", m.abandonedMinute ?: JSONObject.NULL)
             put("isPostponed", m.isPostponed)
             put("isNoResult", m.isNoResult)
+            put("isWalkover", m.isWalkover)
             put("scorersRaw", m.scorersRaw)
             put("yellowsRaw", m.yellowsRaw)
             put("redsRaw", m.redsRaw)
@@ -1431,6 +1527,7 @@ fun parseBackupJson(json: String): ParsedBackup? {
             val abandonedMinute = if (obj.has("abandonedMinute") && !obj.isNull("abandonedMinute")) obj.optInt("abandonedMinute") else null
             val postponed = obj.optBoolean("isPostponed", false)
             val noResult = obj.optBoolean("isNoResult", false)
+            val walkover = obj.optBoolean("isWalkover", false)
             val scorersRaw = obj.optString("scorersRaw", "")
             val yellowsRaw = obj.optString("yellowsRaw", "")
             val redsRaw = obj.optString("redsRaw", "")
@@ -1452,6 +1549,7 @@ fun parseBackupJson(json: String): ParsedBackup? {
                     abandonedMinute = abandonedMinute,
                     isPostponed = postponed,
                     isNoResult = noResult,
+                    isWalkover = walkover,
                     scorersRaw = scorersRaw,
                     yellowsRaw = yellowsRaw,
                     redsRaw = redsRaw,

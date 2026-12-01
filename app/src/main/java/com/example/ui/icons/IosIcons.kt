@@ -1159,4 +1159,70 @@ object IosIcons {
             }
         }.build()
     }
+
+    val Sun: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Sun",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            path(
+                stroke = strokeColor,
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(12f, 7.5f)
+                curveTo(14.49f, 7.5f, 16.5f, 9.51f, 16.5f, 12f)
+                curveTo(16.5f, 14.49f, 14.49f, 16.5f, 12f, 16.5f)
+                curveTo(9.51f, 16.5f, 7.5f, 14.49f, 7.5f, 12f)
+                curveTo(7.5f, 9.51f, 9.51f, 7.5f, 12f, 7.5f)
+                close()
+                moveTo(12f, 2.5f)
+                verticalLineTo(4.5f)
+                moveTo(12f, 19.5f)
+                verticalLineTo(21.5f)
+                moveTo(2.5f, 12f)
+                horizontalLineTo(4.5f)
+                moveTo(19.5f, 12f)
+                horizontalLineTo(21.5f)
+                moveTo(5.28f, 5.28f)
+                lineTo(6.7f, 6.7f)
+                moveTo(17.3f, 17.3f)
+                lineTo(18.72f, 18.72f)
+                moveTo(18.72f, 5.28f)
+                lineTo(17.3f, 6.7f)
+                moveTo(6.7f, 17.3f)
+                lineTo(5.28f, 18.72f)
+            }
+        }.build()
+    }
+
+    val Moon: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "Moon",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            path(
+                stroke = strokeColor,
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(20.2f, 14.6f)
+                curveTo(19.0f, 15.1f, 17.68f, 15.35f, 16.3f, 15.35f)
+                curveTo(11.36f, 15.35f, 7.35f, 11.34f, 7.35f, 6.4f)
+                curveTo(7.35f, 5.12f, 7.62f, 3.9f, 8.1f, 2.8f)
+                curveTo(4.78f, 4.18f, 2.65f, 7.56f, 2.8f, 11.42f)
+                curveTo(3.0f, 16.5f, 7.1f, 20.6f, 12.18f, 20.8f)
+                curveTo(15.96f, 20.95f, 19.24f, 18.78f, 20.2f, 14.6f)
+                close()
+            }
+        }.build()
+    }
 }

@@ -26,7 +26,7 @@ import com.example.ui.components.IosGroupedCard
 import com.example.ui.components.IosSectionHeader
 import com.example.ui.components.IosSegmentedControl
 import com.example.ui.icons.IosIcons
-import com.example.ui.theme.TurfGreenPrimary
+import com.example.ui.theme.MosslThemeColors
 
 @Composable
 fun UploadTextView(
@@ -365,6 +365,7 @@ fun UploadTextView(
                                             u.isClearScore -> "CLEAR (DPC)"
                                             u.isPostponed -> "POSTPONED"
                                             u.isNoResult -> "NO RESULT (0 PTS)"
+                                            u.isWalkover -> "WALKOVER ${u.hGoals ?: 0}-${u.aGoals ?: 0}"
                                             u.isAbandoned -> buildString {
                                                 append("ABD")
                                                 if (u.hGoals != null && u.aGoals != null) append(" ${u.hGoals}-${u.aGoals}")
@@ -399,7 +400,10 @@ fun UploadTextView(
                                             .fillMaxWidth()
                                             .testTag("apply_upload_results_btn"),
                                         shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = TurfGreenPrimary)
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        )
                                     ) {
                                         Icon(IosIcons.Checkmark, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -446,7 +450,10 @@ fun UploadTextView(
                                             .fillMaxWidth()
                                             .testTag("apply_upload_scorers_btn"),
                                         shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = TurfGreenPrimary)
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        )
                                     ) {
                                         Icon(IosIcons.Checkmark, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -492,7 +499,10 @@ fun UploadTextView(
                                             .fillMaxWidth()
                                             .testTag("apply_upload_refs_btn"),
                                         shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = TurfGreenPrimary)
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        )
                                     ) {
                                         Icon(IosIcons.Checkmark, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
@@ -519,12 +529,13 @@ private fun PreviewItemRow(
     subtitle: String = "",
     isDestructive: Boolean = false
 ) {
+    val destructiveColor = MosslThemeColors.destructive()
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
         border = BorderStroke(
             0.5.dp,
-            if (isDestructive) Color.Red.copy(alpha = 0.35f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+            if (isDestructive) destructiveColor.copy(alpha = 0.4f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
         )
     ) {
         Row(
@@ -556,13 +567,13 @@ private fun PreviewItemRow(
             Spacer(modifier = Modifier.width(8.dp))
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = if (isDestructive) Color.Red.copy(alpha = 0.14f) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                color = if (isDestructive) destructiveColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
             ) {
                 Text(
                     text = badge,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (isDestructive) Color.Red else MaterialTheme.colorScheme.onPrimaryContainer,
+                    color = if (isDestructive) destructiveColor else MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
@@ -572,10 +583,11 @@ private fun PreviewItemRow(
 
 @Composable
 private fun PreviewWarningRow(warning: TextImportParser.ParseWarning) {
+    val warnColor = MosslThemeColors.warningText()
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = Color(0xFFFFA000).copy(alpha = 0.12f),
-        border = BorderStroke(0.5.dp, Color(0xFFFFA000).copy(alpha = 0.35f))
+        color = warnColor.copy(alpha = 0.12f),
+        border = BorderStroke(0.5.dp, warnColor.copy(alpha = 0.35f))
     ) {
         Column(
             modifier = Modifier
@@ -587,7 +599,7 @@ private fun PreviewWarningRow(warning: TextImportParser.ParseWarning) {
                 text = "Line ${warning.lineNumber}: ${warning.reason}",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color(0xFFFFB300)
+                color = warnColor
             )
             Text(
                 text = warning.lineText,

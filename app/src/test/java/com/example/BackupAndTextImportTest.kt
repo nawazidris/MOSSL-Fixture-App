@@ -242,13 +242,21 @@ class BackupAndTextImportTest {
                 homeTeamName = "Prison Warriors", awayTeamName = "FC Whispers",
                 venue = "Vic High", hGoals = 2, aGoals = 1
             ),
-            // Abandoned match with scoreline & minute: 0 played, 0 pts for both
+            // Abandoned match with 1-0 scoreline & minute: scoreline stands, Flesk gets +3 pts, +1 played
             MatchEntity(
                 id = 2, week = 2, dateStr = "2026-04-18",
                 homeTeamId = 3, awayTeamId = 4,
                 homeTeamName = "Flesk FC", awayTeamName = "ZRP Masvingo",
                 venue = "Teachers", hGoals = 1, aGoals = 0,
                 isAbandoned = true, abandonedMinute = 68
+            ),
+            // Abandoned draw match (1-1 at 55'): +1 played and +1 pt each
+            MatchEntity(
+                id = 5, week = 5, dateStr = "2026-05-09",
+                homeTeamId = 1, awayTeamId = 3,
+                homeTeamName = "Prison Warriors", awayTeamName = "Flesk FC",
+                venue = "Vic High", hGoals = 1, aGoals = 1,
+                isAbandoned = true, abandonedMinute = 55
             ),
             // Postponed match: 0 played, 0 pts for both
             MatchEntity(
@@ -269,11 +277,12 @@ class BackupAndTextImportTest {
         val table = computeStandings(matches, teams).associateBy { it.name }
 
         val prison = table.getValue("Prison Warriors")
-        assertEquals(1, prison.played)
+        assertEquals(2, prison.played) // 2-1 win + 1-1 abandoned draw
         assertEquals(1, prison.won)
-        assertEquals(3, prison.points)
-        assertEquals(2, prison.goalsFor)
-        assertEquals(1, prison.goalsAgainst)
+        assertEquals(1, prison.drawn)
+        assertEquals(4, prison.points)
+        assertEquals(3, prison.goalsFor)
+        assertEquals(2, prison.goalsAgainst)
 
         val whispers = table.getValue("FC Whispers")
         assertEquals(2, whispers.played) // 1 loss + 1 no-result
@@ -285,18 +294,21 @@ class BackupAndTextImportTest {
         assertEquals(2, whispers.goalsAgainst)
 
         val flesk = table.getValue("Flesk FC")
-        assertEquals(0, flesk.played) // abandoned & postponed don't count as played
-        assertEquals(0, flesk.points)
-        assertEquals(0, flesk.goalsFor)
+        assertEquals(2, flesk.played) // 1-0 abandoned win + 1-1 abandoned draw
+        assertEquals(1, flesk.won)
+        assertEquals(1, flesk.drawn)
+        assertEquals(4, flesk.points)
+        assertEquals(2, flesk.goalsFor)
+        assertEquals(1, flesk.goalsAgainst)
 
         val zrp = table.getValue("ZRP Masvingo")
-        assertEquals(1, zrp.played) // 1 no-result only
+        assertEquals(2, zrp.played) // 0-1 abandoned loss + 1 no-result
         assertEquals(0, zrp.won)
         assertEquals(0, zrp.drawn)
-        assertEquals(0, zrp.lost)
+        assertEquals(1, zrp.lost)
         assertEquals(0, zrp.points)
         assertEquals(0, zrp.goalsFor)
-        assertEquals(0, zrp.goalsAgainst)
+        assertEquals(1, zrp.goalsAgainst)
     }
 
     @Test

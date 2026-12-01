@@ -46,14 +46,14 @@ import com.example.formatDate
 import com.example.parseCardsTextInput
 import com.example.parseScorersTextInput
 import com.example.ui.icons.IosIcons
-import com.example.ui.theme.TurfGreenPrimary
-import com.example.ui.theme.TurfGreenTertiary
+import com.example.ui.theme.MosslThemeColors
 
 private enum class MatchOutcomeMode {
     PLAYED,
     ABANDONED,
     POSTPONED,
-    NO_RESULT
+    NO_RESULT,
+    WALKOVER
 }
 
 @Composable
@@ -67,6 +67,7 @@ fun EnterResultDialog(
         abandonedMinute: Int?,
         isPostponed: Boolean,
         isNoResult: Boolean,
+        isWalkover: Boolean,
         scorers: List<Scorer>,
         yellows: List<Card>,
         reds: List<Card>,
@@ -77,6 +78,7 @@ fun EnterResultDialog(
 ) {
     val initialMode = remember(match.id) {
         when {
+            match.isWalkover -> MatchOutcomeMode.WALKOVER
             match.isAbandoned -> MatchOutcomeMode.ABANDONED
             match.isPostponed -> MatchOutcomeMode.POSTPONED
             match.isNoResult -> MatchOutcomeMode.NO_RESULT
@@ -88,6 +90,9 @@ fun EnterResultDialog(
     var hGoalsStr by remember(match.id) { mutableStateOf(match.hGoals?.toString() ?: "0") }
     var aGoalsStr by remember(match.id) { mutableStateOf(match.aGoals?.toString() ?: "0") }
     var abandonedMinStr by remember(match.id) { mutableStateOf(match.abandonedMinute?.toString() ?: "") }
+    var walkoverAwayDefault by remember(match.id) {
+        mutableStateOf(if (match.isWalkover) (match.hGoals ?: 0) >= (match.aGoals ?: 0) else true)
+    }
 
     val initScorers = remember(match.id, match.scorersRaw) { MatchConverters.stringToScorers(match.scorersRaw) }
     var scorersText by remember(match.id) {
@@ -107,7 +112,7 @@ fun EnterResultDialog(
     var showEventsSection by remember(match.id) { mutableStateOf(hasAnyEvents) }
     var showClearConfirm by remember(match.id) { mutableStateOf(false) }
 
-    val hasExistingRecord = match.hGoals != null || match.isAbandoned || match.isPostponed || match.isNoResult ||
+    val hasExistingRecord = match.hGoals != null || match.isAbandoned || match.isPostponed || match.isNoResult || match.isWalkover ||
         match.scorersRaw.isNotBlank() || match.yellowsRaw.isNotBlank() || match.redsRaw.isNotBlank() || match.motm.isNotBlank()
 
     Dialog(
@@ -191,7 +196,13 @@ fun EnterResultDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Outcome Mode 2x2 iOS Pill Selector
+                    val playedColor = MaterialTheme.colorScheme.primary
+                    val abandonedColor = MosslThemeColors.abandoned()
+                    val postponedColor = MosslThemeColors.postponed()
+                    val noResultColor = MosslThemeColors.noResult()
+                    val walkoverColor = MosslThemeColors.walkover()
+
+                    // Outcome Mode 2x2 iOS Pill Selector + Walkover
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -201,7 +212,7 @@ fun EnterResultDialog(
                                 label = "Played",
                                 icon = IosIcons.SoccerBall,
                                 selected = outcomeMode == MatchOutcomeMode.PLAYED,
-                                accentColor = TurfGreenPrimary,
+                                accentColor = playedColor,
                                 onClick = { outcomeMode = MatchOutcomeMode.PLAYED },
                                 modifier = Modifier
                                     .weight(1f)
@@ -211,7 +222,7 @@ fun EnterResultDialog(
                                 label = "Abandoned",
                                 icon = IosIcons.ExclamationTriangle,
                                 selected = outcomeMode == MatchOutcomeMode.ABANDONED,
-                                accentColor = Color(0xFFD32F2F),
+                                accentColor = abandonedColor,
                                 onClick = { outcomeMode = MatchOutcomeMode.ABANDONED },
                                 modifier = Modifier
                                     .weight(1f)
@@ -226,7 +237,7 @@ fun EnterResultDialog(
                                 label = "Postponed",
                                 icon = IosIcons.Clock,
                                 selected = outcomeMode == MatchOutcomeMode.POSTPONED,
-                                accentColor = Color(0xFFE65100),
+                                accentColor = postponedColor,
                                 onClick = { outcomeMode = MatchOutcomeMode.POSTPONED },
                                 modifier = Modifier
                                     .weight(1f)
@@ -236,13 +247,23 @@ fun EnterResultDialog(
                                 label = "No Result",
                                 icon = IosIcons.SlashCircle,
                                 selected = outcomeMode == MatchOutcomeMode.NO_RESULT,
-                                accentColor = TurfGreenTertiary,
+                                accentColor = noResultColor,
                                 onClick = { outcomeMode = MatchOutcomeMode.NO_RESULT },
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("outcome_no_result_pill")
                             )
                         }
+                        OutcomePillButton(
+                            label = "Walkover (3–0 • 3 Pts)",
+                            icon = IosIcons.ShieldCheck,
+                            selected = outcomeMode == MatchOutcomeMode.WALKOVER,
+                            accentColor = walkoverColor,
+                            onClick = { outcomeMode = MatchOutcomeMode.WALKOVER },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("outcome_walkover_pill")
+                        )
                     }
 
                     // Compact Scoreboard Input (Played or Abandoned scoreline)
@@ -310,7 +331,7 @@ fun EnterResultDialog(
                                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                             HorizontalDivider(
                                                 thickness = 0.5.dp,
-                                                color = Color(0xFFD32F2F).copy(alpha = 0.2f)
+                                                color = abandonedColor.copy(alpha = 0.25f)
                                             )
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
@@ -324,21 +345,21 @@ fun EnterResultDialog(
                                                     Icon(
                                                         imageVector = IosIcons.Clock,
                                                         contentDescription = null,
-                                                        tint = Color(0xFFD32F2F),
+                                                        tint = abandonedColor,
                                                         modifier = Modifier.size(15.dp)
                                                     )
                                                     Text(
                                                         text = "Stopped at minute",
                                                         fontSize = 12.sp,
                                                         fontWeight = FontWeight.SemiBold,
-                                                        color = Color(0xFFB71C1C)
+                                                        color = abandonedColor
                                                     )
                                                 }
 
                                                 Surface(
                                                     shape = RoundedCornerShape(10.dp),
                                                     color = MaterialTheme.colorScheme.surface,
-                                                    border = BorderStroke(1.dp, Color(0xFFD32F2F).copy(alpha = 0.35f)),
+                                                    border = BorderStroke(1.dp, abandonedColor.copy(alpha = 0.45f)),
                                                     modifier = Modifier.width(86.dp)
                                                 ) {
                                                     Row(
@@ -357,7 +378,7 @@ fun EnterResultDialog(
                                                                 color = MaterialTheme.colorScheme.onSurface,
                                                                 textAlign = TextAlign.Center
                                                             ),
-                                                            cursorBrush = SolidColor(Color(0xFFD32F2F)),
+                                                            cursorBrush = SolidColor(abandonedColor),
                                                             modifier = Modifier
                                                                 .weight(1f)
                                                                 .testTag("abandoned_minute_input"),
@@ -378,7 +399,7 @@ fun EnterResultDialog(
                                                             text = "'",
                                                             fontSize = 14.sp,
                                                             fontWeight = FontWeight.Bold,
-                                                            color = Color(0xFFD32F2F)
+                                                            color = abandonedColor
                                                         )
                                                     }
                                                 }
@@ -393,10 +414,10 @@ fun EnterResultDialog(
                                                     Surface(
                                                         onClick = { abandonedMinStr = preset.toString() },
                                                         shape = RoundedCornerShape(8.dp),
-                                                        color = if (isCurrent) Color(0xFFD32F2F).copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
+                                                        color = if (isCurrent) abandonedColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
                                                         border = BorderStroke(
                                                             0.5.dp,
-                                                            if (isCurrent) Color(0xFFD32F2F).copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                                                            if (isCurrent) abandonedColor.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                                                         ),
                                                         modifier = Modifier.weight(1f)
                                                     ) {
@@ -404,13 +425,18 @@ fun EnterResultDialog(
                                                             text = "${preset}'",
                                                             fontSize = 11.sp,
                                                             fontWeight = FontWeight.SemiBold,
-                                                            color = if (isCurrent) Color(0xFFB71C1C) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            color = if (isCurrent) abandonedColor else MaterialTheme.colorScheme.onSurfaceVariant,
                                                             textAlign = TextAlign.Center,
                                                             modifier = Modifier.padding(vertical = 5.dp)
                                                         )
                                                     }
                                                 }
                                             }
+                                            Text(
+                                                text = "Scoreline stands as recorded and awards points (3/1/0) toward the table.",
+                                                fontSize = 10.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                         }
                                     }
                                 }
@@ -564,111 +590,167 @@ fun EnterResultDialog(
                         enter = fadeIn() + expandVertically(),
                         exit = fadeOut() + shrinkVertically()
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = Color(0xFFE65100).copy(alpha = 0.08f),
-                            border = BorderStroke(0.75.dp, Color(0xFFE65100).copy(alpha = 0.28f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = IosIcons.Clock,
-                                    contentDescription = null,
-                                    tint = Color(0xFFE65100),
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = "${match.homeTeamName} vs ${match.awayTeamName}",
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Marked as Postponed (PPD) in scores. Zero points awarded and fixture remains pending for replay.",
-                                        fontSize = 11.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        lineHeight = 15.sp
-                                    )
-                                }
-                            }
-                        }
-                    }
+                                                Surface(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = postponedColor.copy(alpha = 0.08f),
+                                                    border = BorderStroke(0.75.dp, postponedColor.copy(alpha = 0.30f)),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(12.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = IosIcons.Clock,
+                                                            contentDescription = null,
+                                                            tint = postponedColor,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                            Text(
+                                                                text = "${match.homeTeamName} vs ${match.awayTeamName}",
+                                                                fontSize = 12.5.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = MaterialTheme.colorScheme.onSurface
+                                                            )
+                                                            Text(
+                                                                text = "Marked as Postponed (PPD) in scores. Zero points awarded and fixture remains pending for replay.",
+                                                                fontSize = 11.5.sp,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                lineHeight = 15.sp
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
 
-                    // No Result / Unfulfilled Notice
-                    AnimatedVisibility(
-                        visible = outcomeMode == MatchOutcomeMode.NO_RESULT,
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically()
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = TurfGreenTertiary.copy(alpha = 0.1f),
-                            border = BorderStroke(0.75.dp, TurfGreenTertiary.copy(alpha = 0.32f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = IosIcons.SlashCircle,
-                                    contentDescription = null,
-                                    tint = TurfGreenTertiary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = "${match.homeTeamName} vs ${match.awayTeamName}",
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Recorded as played without a result. Neither team receives points (P+1, Pts+0) and the match will not be replayed.",
-                                        fontSize = 11.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        lineHeight = 15.sp
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                                            // No Result / Unfulfilled Notice
+                                            AnimatedVisibility(
+                                                visible = outcomeMode == MatchOutcomeMode.NO_RESULT,
+                                                enter = fadeIn() + expandVertically(),
+                                                exit = fadeOut() + shrinkVertically()
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = noResultColor.copy(alpha = 0.1f),
+                                                    border = BorderStroke(0.75.dp, noResultColor.copy(alpha = 0.34f)),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(12.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = IosIcons.SlashCircle,
+                                                            contentDescription = null,
+                                                            tint = noResultColor,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                            Text(
+                                                                text = "${match.homeTeamName} vs ${match.awayTeamName}",
+                                                                fontSize = 12.5.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = MaterialTheme.colorScheme.onSurface
+                                                            )
+                                                            Text(
+                                                                text = "Recorded as played without a result. Neither team receives points (P+1, Pts+0) and the match will not be replayed.",
+                                                                fontSize = 11.5.sp,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                lineHeight = 15.sp
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                                            // Walkover Selector (select team that did not fulfil fixture)
+                                            AnimatedVisibility(
+                                                visible = outcomeMode == MatchOutcomeMode.WALKOVER,
+                                                enter = fadeIn() + expandVertically(),
+                                                exit = fadeOut() + shrinkVertically()
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = walkoverColor.copy(alpha = 0.08f),
+                                                    border = BorderStroke(0.75.dp, walkoverColor.copy(alpha = 0.32f)),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(12.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = IosIcons.ShieldCheck,
+                                                                contentDescription = null,
+                                                                tint = walkoverColor,
+                                                                modifier = Modifier.size(17.dp)
+                                                            )
+                                                            Text(
+                                                                text = "Team that did NOT fulfil fixture",
+                                                                fontSize = 12.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = MaterialTheme.colorScheme.onSurface
+                                                            )
+                                                        }
 
-                // Compact iOS Footer Actions
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (hasExistingRecord) {
-                        OutlinedButton(
-                            onClick = { showClearConfirm = true },
-                            modifier = Modifier
-                                .height(46.dp)
-                                .testTag("clear_match_score_btn"),
-                            shape = RoundedCornerShape(13.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            border = BorderStroke(1.dp, Color.Red.copy(alpha = 0.45f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red)
-                        ) {
-                            Icon(
-                                imageVector = IosIcons.ArrowCounterClockwise,
-                                contentDescription = "Clear Match Score",
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text("Clear", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
+                                                        WalkoverDefaultTeamOption(
+                                                            defaultingTeam = match.awayTeamName,
+                                                            awardText = "${match.homeTeamName} wins 3 - 0 (3 pts, 3 goals)",
+                                                            selected = walkoverAwayDefault,
+                                                            accentColor = walkoverColor,
+                                                            onClick = { walkoverAwayDefault = true },
+                                                            testTag = "walkover_away_default_btn"
+                                                        )
+
+                                                        WalkoverDefaultTeamOption(
+                                                            defaultingTeam = match.homeTeamName,
+                                                            awardText = "${match.awayTeamName} wins 0 - 3 (3 pts, 3 goals)",
+                                                            selected = !walkoverAwayDefault,
+                                                            accentColor = walkoverColor,
+                                                            onClick = { walkoverAwayDefault = false },
+                                                            testTag = "walkover_home_default_btn"
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Spacer(modifier = Modifier.height(12.dp))
+
+                                        // Compact iOS Footer Actions
+                                        val destructiveColor = MosslThemeColors.destructive()
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (hasExistingRecord) {
+                                                OutlinedButton(
+                                                    onClick = { showClearConfirm = true },
+                                                    modifier = Modifier
+                                                        .height(46.dp)
+                                                        .testTag("clear_match_score_btn"),
+                                                    shape = RoundedCornerShape(13.dp),
+                                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                                    border = BorderStroke(1.dp, destructiveColor.copy(alpha = 0.5f)),
+                                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = destructiveColor)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = IosIcons.ArrowCounterClockwise,
+                                                        contentDescription = "Clear Match Score",
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                    Text("Clear", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                                }
+                                            }
 
                     Button(
                         onClick = {
@@ -685,6 +767,7 @@ fun EnterResultDialog(
                                         ag,
                                         false,
                                         null,
+                                        false,
                                         false,
                                         false,
                                         parseScorersTextInput(scorersText),
@@ -712,6 +795,7 @@ fun EnterResultDialog(
                                         min,
                                         false,
                                         false,
+                                        false,
                                         parseScorersTextInput(scorersText),
                                         parseCardsTextInput(yellowsText),
                                         parseCardsTextInput(redsText),
@@ -719,10 +803,15 @@ fun EnterResultDialog(
                                     )
                                 }
                                 MatchOutcomeMode.POSTPONED -> {
-                                    onSave(null, null, false, null, true, false, emptyList(), emptyList(), emptyList(), "")
+                                    onSave(null, null, false, null, true, false, false, emptyList(), emptyList(), emptyList(), "")
                                 }
                                 MatchOutcomeMode.NO_RESULT -> {
-                                    onSave(null, null, false, null, false, true, emptyList(), emptyList(), emptyList(), "")
+                                    onSave(null, null, false, null, false, true, false, emptyList(), emptyList(), emptyList(), "")
+                                }
+                                MatchOutcomeMode.WALKOVER -> {
+                                    val hg = if (walkoverAwayDefault) 3 else 0
+                                    val ag = if (walkoverAwayDefault) 0 else 3
+                                    onSave(hg, ag, false, null, false, false, true, emptyList(), emptyList(), emptyList(), "")
                                 }
                             }
                         },
@@ -735,8 +824,14 @@ fun EnterResultDialog(
                             containerColor = when (outcomeMode) {
                                 MatchOutcomeMode.ABANDONED -> Color(0xFFD32F2F)
                                 MatchOutcomeMode.POSTPONED -> Color(0xFFE65100)
-                                MatchOutcomeMode.NO_RESULT -> TurfGreenTertiary
-                                MatchOutcomeMode.PLAYED -> TurfGreenPrimary
+                                MatchOutcomeMode.NO_RESULT -> MaterialTheme.colorScheme.tertiary
+                                MatchOutcomeMode.WALKOVER -> Color(0xFF1565C0)
+                                MatchOutcomeMode.PLAYED -> MaterialTheme.colorScheme.primary
+                            },
+                            contentColor = when (outcomeMode) {
+                                MatchOutcomeMode.ABANDONED, MatchOutcomeMode.POSTPONED, MatchOutcomeMode.WALKOVER -> Color.White
+                                MatchOutcomeMode.NO_RESULT -> MaterialTheme.colorScheme.onTertiary
+                                MatchOutcomeMode.PLAYED -> MaterialTheme.colorScheme.onPrimary
                             }
                         )
                     ) {
@@ -752,6 +847,7 @@ fun EnterResultDialog(
                                 MatchOutcomeMode.ABANDONED -> "Save Abandoned"
                                 MatchOutcomeMode.POSTPONED -> "Mark Postponed"
                                 MatchOutcomeMode.NO_RESULT -> "Save No Result"
+                                MatchOutcomeMode.WALKOVER -> if (walkoverAwayDefault) "Save Walkover (3 - 0)" else "Save Walkover (0 - 3)"
                             },
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold
@@ -933,8 +1029,80 @@ private fun TeamScoreStepper(
                 Icon(
                     imageVector = IosIcons.PlusCircle,
                     contentDescription = "Increase $teamName score",
-                    tint = TurfGreenPrimary,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WalkoverDefaultTeamOption(
+    defaultingTeam: String,
+    awardText: String,
+    selected: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) accentColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (selected) 1.2.dp else 0.6.dp,
+            color = if (selected) accentColor.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = defaultingTeam,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = accentColor.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = "WALKOVER",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = accentColor,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = awardText,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (selected) {
+                Icon(
+                    imageVector = IosIcons.Checkmark,
+                    contentDescription = "Selected",
+                    tint = accentColor,
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }

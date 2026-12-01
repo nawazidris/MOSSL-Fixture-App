@@ -28,8 +28,11 @@ import com.example.data.MatchConverters
 import com.example.data.MatchEntity
 import com.example.data.RefereeEntity
 import com.example.data.hasLoggedOutcome
+import com.example.data.isAwayWalkoverDefault
 import com.example.data.isAwaitingPlay
+import com.example.data.isHomeWalkoverDefault
 import com.example.data.isStandardResult
+import com.example.data.walkoverDefaultingTeamName
 import com.example.DEFAULT_SEASON_NAME
 import com.example.exportFixturesToCsv
 import com.example.formatDate
@@ -39,8 +42,7 @@ import com.example.ui.components.IosGroupedCard
 import com.example.ui.components.IosSectionHeader
 import com.example.ui.components.IosSegmentedControl
 import com.example.ui.icons.IosIcons
-import com.example.ui.theme.TurfGreenPrimary
-import com.example.ui.theme.TurfGreenTertiary
+import com.example.ui.theme.MosslThemeColors
 
 /**
  * Combined iOS-styled Fixtures & Results screen so users can view scheduled fixtures,
@@ -63,15 +65,46 @@ fun MatchesView(
 
     var subFilter by remember(initialFilter) { mutableStateOf(initialFilter) }
     var weekDropdownExpanded by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedClub by remember { mutableStateOf("ALL") }
+    var clubDropdownExpanded by remember { mutableStateOf(false) }
+
+    val clubNames = remember(matches) {
+        val set = sortedSetOf<String>()
+        matches.forEach {
+            if (it.homeTeamName.isNotBlank()) set.add(it.homeTeamName)
+            if (it.awayTeamName.isNotBlank()) set.add(it.awayTeamName)
+        }
+        listOf("ALL") + set.toList()
+    }
+
+    val isFullSeasonClubFilter = selectedClub != "ALL" || searchQuery.isNotBlank()
 
     val activeWeekMatches = remember(matches, currentWeek) {
         matches.filter { it.week == currentWeek }
     }
-    val unplayedWeekMatches = remember(activeWeekMatches) {
-        activeWeekMatches.filter { it.isAwaitingPlay }
+    val seasonFilteredMatches = remember(matches, selectedClub, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        matches.filter { m ->
+            val clubMatches = selectedClub == "ALL" ||
+                m.homeTeamName.equals(selectedClub, ignoreCase = true) ||
+                m.awayTeamName.equals(selectedClub, ignoreCase = true)
+            val queryMatches = q.isBlank() ||
+                m.homeTeamName.lowercase().contains(q) ||
+                m.awayTeamName.lowercase().contains(q) ||
+                m.venue.lowercase().contains(q) ||
+                "wk ${m.week}".contains(q) ||
+                "week ${m.week}".contains(q)
+            clubMatches && queryMatches
+        }.sortedWith(compareBy({ it.week }, { it.dateStr }, { it.id }))
     }
-    val playedWeekMatches = remember(activeWeekMatches) {
-        activeWeekMatches.filter { it.hasLoggedOutcome }
+
+    val scopedBaseMatches = if (isFullSeasonClubFilter) seasonFilteredMatches else activeWeekMatches
+    val unplayedWeekMatches = remember(scopedBaseMatches) {
+        scopedBaseMatches.filter { it.isAwaitingPlay }
+    }
+    val playedWeekMatches = remember(scopedBaseMatches) {
+        scopedBaseMatches.filter { it.hasLoggedOutcome }
     }
     val recentSeasonResults = remember(matches) {
         matches
@@ -82,7 +115,7 @@ fun MatchesView(
     val displayedMatches = when (subFilter) {
         "fixtures" -> unplayedWeekMatches
         "results" -> playedWeekMatches
-        else -> activeWeekMatches
+        else -> scopedBaseMatches
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -185,7 +218,7 @@ fun MatchesView(
                                                         text = "Logged",
                                                         fontSize = 10.5.sp,
                                                         fontWeight = FontWeight.SemiBold,
-                                                        color = TurfGreenPrimary
+                                                        color = MaterialTheme.colorScheme.primary
                                                     )
                                                     playedCount > 0 -> Text(
                                                         text = "$playedCount/$totalCount",
@@ -252,10 +285,119 @@ fun MatchesView(
                     }
                 }
 
+                // Club Search Bar + Quick Club Selector (Full-Season View Weeks 1-38)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = {
+                            Text(
+                                text = "Search club, ground, or wk...",
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = IosIcons.Search,
+                                contentDescription = "Search Matches",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotBlank()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(
+                                        imageVector = IosIcons.XMark,
+                                        contentDescription = "Clear Search",
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("matches_search_input")
+                    )
+
+                    Box {
+                        Surface(
+                            onClick = { clubDropdownExpanded = true },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (selectedClub != "ALL") {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                            },
+                            border = BorderStroke(
+                                0.75.dp,
+                                if (selectedClub != "ALL") MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("matches_club_filter_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = if (selectedClub == "ALL") "All Clubs" else selectedClub,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selectedClub != "ALL") MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 96.dp)
+                                )
+                                Icon(
+                                    imageVector = IosIcons.ChevronDown,
+                                    contentDescription = "Select Club",
+                                    tint = if (selectedClub != "ALL") MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = clubDropdownExpanded,
+                            onDismissRequest = { clubDropdownExpanded = false },
+                            modifier = Modifier.heightIn(max = 320.dp)
+                        ) {
+                            clubNames.forEach { club ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (club == "ALL") "All Clubs (By Week)" else club,
+                                            fontWeight = if (club == selectedClub) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (club == selectedClub) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    onClick = {
+                                        selectedClub = club
+                                        clubDropdownExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Segmented Control: All | Fixtures | Results
                 IosSegmentedControl(
                     options = listOf(
-                        "all" to "All (${activeWeekMatches.size})",
+                        "all" to "All (${scopedBaseMatches.size})",
                         "fixtures" to "Fixtures (${unplayedWeekMatches.size})",
                         "results" to "Results (${playedWeekMatches.size})"
                     ),
@@ -306,25 +448,55 @@ fun MatchesView(
                 }
             } else {
                 // Matchday Summary & CSV Export Strip
-                val matchDate = activeWeekMatches.firstOrNull()?.dateStr ?: ""
+                val matchDate = scopedBaseMatches.firstOrNull()?.dateStr ?: ""
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Week $currentWeek • ${formatDate(matchDate)}",
+                            text = if (isFullSeasonClubFilter) {
+                                val targetLabel = if (selectedClub != "ALL") selectedClub else "\"${searchQuery.trim()}\""
+                                "Full Season • $targetLabel (Wk 1–38)"
+                            } else {
+                                "Week $currentWeek • ${formatDate(matchDate)}"
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = "${playedWeekMatches.size} of ${activeWeekMatches.size} completed",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "${playedWeekMatches.size} of ${scopedBaseMatches.size} completed",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (isFullSeasonClubFilter) {
+                                Surface(
+                                    onClick = {
+                                        selectedClub = "ALL"
+                                        searchQuery = ""
+                                    },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        text = "Reset to Wk $currentWeek",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -416,17 +588,30 @@ fun MatchesView(
                                 modifier = Modifier.size(28.dp)
                             )
                             Text(
-                                text = if (subFilter == "fixtures") {
-                                    "All Week $currentWeek matches have been played"
-                                } else {
-                                    "No results logged for Week $currentWeek yet"
+                                text = when {
+                                    isFullSeasonClubFilter -> "No matching season fixtures found"
+                                    subFilter == "fixtures" -> "All Week $currentWeek matches have been played"
+                                    else -> "No results logged for Week $currentWeek yet"
                                 },
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            TextButton(onClick = { subFilter = "all" }) {
-                                Text("Show All Week $currentWeek Matches")
+                            TextButton(
+                                onClick = {
+                                    if (isFullSeasonClubFilter && subFilter != "all") {
+                                        subFilter = "all"
+                                    } else if (isFullSeasonClubFilter) {
+                                        selectedClub = "ALL"
+                                        searchQuery = ""
+                                    } else {
+                                        subFilter = "all"
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    if (isFullSeasonClubFilter) "Show All Matches" else "Show All Week $currentWeek Matches"
+                                )
                             }
                         }
                     }
@@ -460,6 +645,10 @@ fun MatchesView(
                         trailing = "${recentSeasonResults.size} Played"
                     )
                     recentSeasonResults.take(15).forEach { m ->
+                        val abandonedColor = MosslThemeColors.abandoned()
+                        val postponedColor = MosslThemeColors.postponed()
+                        val noResultColor = MosslThemeColors.noResult()
+                        val walkoverColor = MosslThemeColors.walkover()
                         IosGroupedCard(
                             onClick = { onMatchClick(m) },
                             modifier = Modifier.testTag("recent_result_${m.id}")
@@ -496,17 +685,19 @@ fun MatchesView(
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
                                     color = when {
-                                        m.isAbandoned -> Color.Red.copy(alpha = 0.14f)
-                                        m.isPostponed -> Color(0xFFE65100).copy(alpha = 0.14f)
-                                        m.isNoResult -> TurfGreenTertiary.copy(alpha = 0.16f)
+                                        m.isAbandoned -> abandonedColor.copy(alpha = 0.14f)
+                                        m.isPostponed -> postponedColor.copy(alpha = 0.14f)
+                                        m.isNoResult -> noResultColor.copy(alpha = 0.16f)
+                                        m.isWalkover -> walkoverColor.copy(alpha = 0.14f)
                                         else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
                                     },
                                     border = BorderStroke(
                                         0.5.dp,
                                         when {
-                                            m.isAbandoned -> Color.Red.copy(alpha = 0.4f)
-                                            m.isPostponed -> Color(0xFFE65100).copy(alpha = 0.45f)
-                                            m.isNoResult -> TurfGreenTertiary.copy(alpha = 0.45f)
+                                            m.isAbandoned -> abandonedColor.copy(alpha = 0.45f)
+                                            m.isPostponed -> postponedColor.copy(alpha = 0.45f)
+                                            m.isNoResult -> noResultColor.copy(alpha = 0.45f)
+                                            m.isWalkover -> walkoverColor.copy(alpha = 0.45f)
                                             else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                                         }
                                     )
@@ -520,14 +711,16 @@ fun MatchesView(
                                             }
                                             m.isPostponed -> "PPD"
                                             m.isNoResult -> "N/R"
+                                            m.isWalkover -> "W/O ${m.hGoals ?: 0}-${m.aGoals ?: 0}"
                                             else -> "${m.hGoals} - ${m.aGoals}"
                                         },
                                         fontWeight = FontWeight.Black,
                                         fontSize = 12.sp,
                                         color = when {
-                                            m.isAbandoned -> Color.Red
-                                            m.isPostponed -> Color(0xFFE65100)
-                                            m.isNoResult -> TurfGreenTertiary
+                                            m.isAbandoned -> abandonedColor
+                                            m.isPostponed -> postponedColor
+                                            m.isNoResult -> noResultColor
+                                            m.isWalkover -> walkoverColor
                                             else -> MaterialTheme.colorScheme.primary
                                         },
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -554,6 +747,10 @@ fun UnifiedMatchCard(
 ) {
     val isPlayed = match.hasLoggedOutcome
     val scorers = remember(match.scorersRaw) { MatchConverters.stringToScorers(match.scorersRaw) }
+    val abandonedColor = MosslThemeColors.abandoned()
+    val postponedColor = MosslThemeColors.postponed()
+    val noResultColor = MosslThemeColors.noResult()
+    val walkoverColor = MosslThemeColors.walkover()
 
     IosGroupedCard(
         onClick = onMatchClick,
@@ -572,9 +769,10 @@ fun UnifiedMatchCard(
                 Surface(
                     shape = CircleShape,
                     color = when {
-                        match.isAbandoned -> Color.Red.copy(alpha = 0.14f)
-                        match.isPostponed -> Color(0xFFE65100).copy(alpha = 0.14f)
-                        match.isNoResult -> TurfGreenTertiary.copy(alpha = 0.16f)
+                        match.isAbandoned -> abandonedColor.copy(alpha = 0.14f)
+                        match.isPostponed -> postponedColor.copy(alpha = 0.14f)
+                        match.isNoResult -> noResultColor.copy(alpha = 0.16f)
+                        match.isWalkover -> walkoverColor.copy(alpha = 0.14f)
                         match.isStandardResult -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
                         else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                     }
@@ -584,15 +782,17 @@ fun UnifiedMatchCard(
                             match.isAbandoned -> if (match.abandonedMinute != null) "ABANDONED • ${match.abandonedMinute}'" else "ABANDONED"
                             match.isPostponed -> "POSTPONED"
                             match.isNoResult -> "NO RESULT • 0 PTS"
+                            match.isWalkover -> "WALKOVER • 3 PTS"
                             match.isStandardResult -> "FULL TIME"
                             else -> "FIXTURE • 3:00 PM"
                         },
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = when {
-                            match.isAbandoned -> Color.Red
-                            match.isPostponed -> Color(0xFFE65100)
-                            match.isNoResult -> TurfGreenTertiary
+                            match.isAbandoned -> abandonedColor
+                            match.isPostponed -> postponedColor
+                            match.isNoResult -> noResultColor
+                            match.isWalkover -> walkoverColor
                             match.isStandardResult -> MaterialTheme.colorScheme.onPrimaryContainer
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
@@ -614,7 +814,7 @@ fun UnifiedMatchCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(5f)) {
+                Column(modifier = Modifier.weight(5f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         text = match.homeTeamName,
                         fontWeight = FontWeight.Bold,
@@ -623,11 +823,28 @@ fun UnifiedMatchCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = "Home",
-                        fontSize = 10.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                    )
+                    if (match.isHomeWalkoverDefault) {
+                        Surface(
+                            shape = CircleShape,
+                            color = walkoverColor.copy(alpha = 0.14f),
+                            border = BorderStroke(0.5.dp, walkoverColor.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = "WALKOVER • Did not fulfil",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = walkoverColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = if (match.isWalkover) "Home • +3 pts" else "Home",
+                            fontSize = 10.5.sp,
+                            color = if (match.isWalkover) walkoverColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            fontWeight = if (match.isWalkover) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
                 }
 
                 Box(
@@ -639,18 +856,20 @@ fun UnifiedMatchCard(
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = when {
-                            match.isAbandoned -> Color.Red.copy(alpha = 0.14f)
-                            match.isPostponed -> Color(0xFFE65100).copy(alpha = 0.14f)
-                            match.isNoResult -> TurfGreenTertiary.copy(alpha = 0.15f)
+                            match.isAbandoned -> abandonedColor.copy(alpha = 0.14f)
+                            match.isPostponed -> postponedColor.copy(alpha = 0.14f)
+                            match.isNoResult -> noResultColor.copy(alpha = 0.15f)
+                            match.isWalkover -> walkoverColor.copy(alpha = 0.14f)
                             match.isStandardResult -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
                             else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
                         },
                         border = BorderStroke(
                             0.75.dp,
                             when {
-                                match.isAbandoned -> Color.Red.copy(alpha = 0.4f)
-                                match.isPostponed -> Color(0xFFE65100).copy(alpha = 0.45f)
-                                match.isNoResult -> TurfGreenTertiary.copy(alpha = 0.45f)
+                                match.isAbandoned -> abandonedColor.copy(alpha = 0.45f)
+                                match.isPostponed -> postponedColor.copy(alpha = 0.45f)
+                                match.isNoResult -> noResultColor.copy(alpha = 0.45f)
+                                match.isWalkover -> walkoverColor.copy(alpha = 0.45f)
                                 match.isStandardResult -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                                 else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                             }
@@ -665,15 +884,17 @@ fun UnifiedMatchCard(
                                     match.isAbandoned -> if (match.hGoals != null && match.aGoals != null) "${match.hGoals} - ${match.aGoals}" else "ABD"
                                     match.isPostponed -> "PPD"
                                     match.isNoResult -> "N/R"
+                                    match.isWalkover -> "${match.hGoals ?: 0} - ${match.aGoals ?: 0}"
                                     match.isStandardResult -> "${match.hGoals} - ${match.aGoals}"
                                     else -> "VS"
                                 },
                                 fontWeight = FontWeight.Black,
                                 fontSize = if (isPlayed) 13.sp else 11.sp,
                                 color = when {
-                                    match.isAbandoned -> Color.Red
-                                    match.isPostponed -> Color(0xFFE65100)
-                                    match.isNoResult -> TurfGreenTertiary
+                                    match.isAbandoned -> abandonedColor
+                                    match.isPostponed -> postponedColor
+                                    match.isNoResult -> noResultColor
+                                    match.isWalkover -> walkoverColor
                                     match.isStandardResult -> MaterialTheme.colorScheme.primary
                                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 }
@@ -683,14 +904,21 @@ fun UnifiedMatchCard(
                                     text = if (match.abandonedMinute != null) "ABD ${match.abandonedMinute}'" else "ABD",
                                     fontSize = 8.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color.Red
+                                    color = abandonedColor
                                 )
                             } else if (match.isNoResult) {
                                 Text(
                                     text = "0 Pts",
                                     fontSize = 8.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = TurfGreenTertiary
+                                    color = noResultColor
+                                )
+                            } else if (match.isWalkover) {
+                                Text(
+                                    text = "W/O",
+                                    fontSize = 8.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = walkoverColor
                                 )
                             }
                         }
@@ -699,7 +927,8 @@ fun UnifiedMatchCard(
 
                 Column(
                     modifier = Modifier.weight(5f),
-                    horizontalAlignment = Alignment.End
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Text(
                         text = match.awayTeamName,
@@ -710,11 +939,28 @@ fun UnifiedMatchCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = "Away",
-                        fontSize = 10.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                    )
+                    if (match.isAwayWalkoverDefault) {
+                        Surface(
+                            shape = CircleShape,
+                            color = walkoverColor.copy(alpha = 0.14f),
+                            border = BorderStroke(0.5.dp, walkoverColor.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = "WALKOVER • Did not fulfil",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = walkoverColor,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = if (match.isWalkover) "Away • +3 pts" else "Away",
+                            fontSize = 10.5.sp,
+                            color = if (match.isWalkover) walkoverColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            fontWeight = if (match.isWalkover) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
                 }
             }
 

@@ -49,6 +49,8 @@ fun IosTopNavigationBar(
     subtitle: String,
     currentWeek: Int,
     onWeekPillClick: () -> Unit,
+    isDarkTheme: Boolean = true,
+    onToggleTheme: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -109,31 +111,56 @@ fun IosTopNavigationBar(
                 }
             }
 
-            // iOS Pill Badge for active Matchweek
-            Surface(
-                onClick = onWeekPillClick,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f),
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                modifier = Modifier.testTag("header_week_pill")
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                if (onToggleTheme != null) {
+                    IconButton(
+                        onClick = onToggleTheme,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
+                            .border(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f), CircleShape)
+                            .testTag("theme_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isDarkTheme) IosIcons.Sun else IosIcons.Moon,
+                            contentDescription = if (isDarkTheme) "Switch to Light Theme" else "Switch to Dark Theme",
+                            tint = if (isDarkTheme) Color(0xFFFFD54F) else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                // iOS Pill Badge for active Matchweek
+                Surface(
+                    onClick = onWeekPillClick,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f),
+                    border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier.testTag("header_week_pill")
                 ) {
-                    Icon(
-                        imageVector = IosIcons.CalendarOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = "WK $currentWeek",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = IosIcons.CalendarOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "WK $currentWeek",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
@@ -145,15 +172,17 @@ fun IosTopNavigationBar(
 }
 
 /**
- * Authentic iOS Cupertino Bottom Tab Bar with safe-area navigationBars padding.
+ * Authentic iOS Cupertino Bottom Tab Bar with colored icons, active pill highlight, and optional safe-area navigationBars padding.
  */
 @Composable
 fun IosBottomTabBar(
     items: List<IosBottomNavItem>,
     selectedId: String,
     onSelect: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    applyNavigationBarInsets: Boolean = true
 ) {
+    val isDark = com.example.ui.theme.MosslThemeColors.isDark()
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
@@ -162,7 +191,7 @@ fun IosBottomTabBar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars)
+                .then(if (applyNavigationBarInsets) Modifier.windowInsetsPadding(WindowInsets.navigationBars) else Modifier)
         ) {
             HorizontalDivider(
                 thickness = 0.5.dp,
@@ -177,16 +206,28 @@ fun IosBottomTabBar(
             ) {
                 items.forEach { item ->
                     val selected = item.id == selectedId
+                    val tabAccent = when (item.id) {
+                        "dashboard" -> if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
+                        "matches" -> if (isDark) Color(0xFF60A5FA) else Color(0xFF0061A4)
+                        "standings" -> if (isDark) Color(0xFFFFD54F) else Color(0xFFD97706)
+                        "stats" -> if (isDark) Color(0xFFA78BFA) else Color(0xFF6D28D9)
+                        "more" -> if (isDark) Color(0xFF2DD4BF) else Color(0xFF0F766E)
+                        else -> MaterialTheme.colorScheme.primary
+                    }
                     val iconTint by animateColorAsState(
-                        targetValue = if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
-                        },
+                        targetValue = if (selected) tabAccent else tabAccent.copy(alpha = if (isDark) 0.78f else 0.72f),
                         label = "tabTint"
                     )
+                    val labelColor by animateColorAsState(
+                        targetValue = if (selected) tabAccent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.86f),
+                        label = "tabLabelColor"
+                    )
+                    val pillBg by animateColorAsState(
+                        targetValue = if (selected) tabAccent.copy(alpha = if (isDark) 0.20f else 0.14f) else Color.Transparent,
+                        label = "tabPillBg"
+                    )
                     val scale by animateFloatAsState(
-                        targetValue = if (selected) 1.06f else 1.0f,
+                        targetValue = if (selected) 1.08f else 1.0f,
                         animationSpec = spring(
                             dampingRatio = Spring.DampingRatioMediumBouncy,
                             stiffness = Spring.StiffnessMedium
@@ -201,28 +242,36 @@ fun IosBottomTabBar(
                             .clip(RoundedCornerShape(12.dp))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
-                                indication = ripple(bounded = true, color = MaterialTheme.colorScheme.primary),
+                                indication = ripple(bounded = true, color = tabAccent),
                                 onClick = { onSelect(item.id) }
                             )
-                            .padding(vertical = 5.dp, horizontal = 2.dp)
+                            .padding(vertical = 4.dp, horizontal = 2.dp)
                             .testTag("nav_tab_${item.id}"),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Icon(
-                            imageVector = if (selected) item.filledIcon else item.outlineIcon,
-                            contentDescription = item.label,
-                            tint = iconTint,
+                        Box(
                             modifier = Modifier
-                                .size(22.dp)
-                                .scale(scale)
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(pillBg)
+                                .padding(horizontal = 12.dp, vertical = 2.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (selected) item.filledIcon else item.outlineIcon,
+                                contentDescription = item.label,
+                                tint = iconTint,
+                                modifier = Modifier
+                                    .size(21.dp)
+                                    .scale(scale)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = item.label,
                             fontSize = 10.5.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = iconTint,
+                            color = labelColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -234,36 +283,50 @@ fun IosBottomTabBar(
 }
 
 /**
- * Always-visible footer bar placed cleanly above the bottom navigation tabs on every screen.
+ * Styled, bold, always-visible footer bar placed below the bottom navigation menus on every screen.
  */
 @Composable
 fun IosPersistentFooter(
     text: String = "© 2026 Nawaz. All Rights Reserved.",
     modifier: Modifier = Modifier
 ) {
+    val isDark = com.example.ui.theme.MosslThemeColors.isDark()
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (isDark) 0.24f else 0.34f),
         tonalElevation = 0.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.30f else 0.22f)
             )
-            Text(
-                text = text,
-                style = MaterialTheme.typography.bodySmall,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Row(
                 modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-                    .testTag("persistent_footer")
-            )
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = IosIcons.ShieldCheck,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.35.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("persistent_footer")
+                )
+            }
         }
     }
 }

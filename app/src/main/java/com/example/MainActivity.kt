@@ -24,8 +24,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import com.example.ui.components.*
 import com.example.ui.icons.IosIcons
+import com.example.ui.screens.ClubProfileDialog
 import com.example.ui.screens.MatchesView
+import com.example.ui.screens.SeasonArchiveDialog
 import com.example.ui.screens.UploadTextView
+import com.example.ui.utils.shareMatchweekImageCard
+import com.example.ui.utils.shareStandingsImageCard
+import com.example.ui.utils.shareTopScorersImageCard
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,12 +53,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.*
+import com.example.ui.theme.MosslThemeColors
 import com.example.ui.theme.MyApplicationTheme
-import com.example.ui.theme.TurfGreenPrimary
-import com.example.ui.theme.TurfGreenSecondary
-import com.example.ui.theme.TurfGreenTertiary
-import com.example.ui.theme.AccentGold
-import com.example.ui.theme.LightTurfGreen
+import com.example.ui.theme.TrophyGold
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -147,7 +149,7 @@ fun MosslSplashScreen() {
                 text = "★ EST 2015 ★",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = AccentGold,
+                color = Color(0xFFFFD54F),
                 letterSpacing = 2.sp,
                 textAlign = TextAlign.Center
             )
@@ -168,7 +170,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MyApplicationTheme {
+            val appViewModel: MainViewModel = viewModel()
+            val isDarkTheme by appViewModel.isDarkThemeState.collectAsStateWithLifecycle()
+            MyApplicationTheme(darkTheme = isDarkTheme) {
                 var showSplash by rememberSaveable { mutableStateOf(true) }
                 LaunchedEffect(Unit) {
                     delay(2200)
@@ -181,7 +185,7 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
                     ) {
-                        MosslApp()
+                        MosslApp(viewModel = appViewModel)
                     }
                 }
             }
@@ -191,9 +195,11 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MosslApp(modifier: Modifier = Modifier) {
+fun MosslApp(
+    modifier: Modifier = Modifier,
+    viewModel: MainViewModel = viewModel()
+) {
     val context = LocalContext.current
-    val viewModel: MainViewModel = viewModel()
 
     // Observe App states from Room
     val teams by viewModel.teamsState.collectAsStateWithLifecycle()
@@ -205,6 +211,8 @@ fun MosslApp(modifier: Modifier = Modifier) {
     val currentWeek by viewModel.currentWeekState.collectAsStateWithLifecycle()
     val lastSharedWeek by viewModel.lastSharedWeekState.collectAsStateWithLifecycle()
     val seasonName by viewModel.seasonNameState.collectAsStateWithLifecycle()
+    val seasonArchives by viewModel.seasonArchivesState.collectAsStateWithLifecycle()
+    val isDarkTheme by viewModel.isDarkThemeState.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf("dashboard") }
     var matchesSubFilter by rememberSaveable { mutableStateOf("all") }
@@ -222,6 +230,9 @@ fun MosslApp(modifier: Modifier = Modifier) {
 
     var showMatchDetailsDialog by remember { mutableStateOf(false) }
     var matchForDetailsIdx by remember { mutableStateOf<MatchEntity?>(null) }
+
+    var showSeasonArchiveDialog by remember { mutableStateOf(false) }
+    var selectedClubForProfile by remember { mutableStateOf<Pair<StandingRow, Int>?>(null) }
 
     fun showToast(msg: String) {
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -296,25 +307,38 @@ fun MosslApp(modifier: Modifier = Modifier) {
                 title = seasonName,
                 subtitle = headerSubtitle,
                 currentWeek = currentWeek,
-                onWeekPillClick = { navigateTo("matches") }
+                onWeekPillClick = { navigateTo("matches") },
+                isDarkTheme = isDarkTheme,
+                onToggleTheme = { viewModel.toggleTheme() }
             )
         },
         bottomBar = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                IosPersistentFooter()
-                IosBottomTabBar(
-                    items = bottomNavItems,
-                    selectedId = selectedTab,
-                    onSelect = { tabId ->
-                        if (tabId == "matches" && selectedTab != "matches") {
-                            matchesSubFilter = "all"
-                        }
-                        if (tabId == "more" && selectedTab != "more") {
-                            moreSubTab = "share"
-                        }
-                        selectedTab = tabId
-                    }
-                )
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                tonalElevation = 0.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                ) {
+                    IosBottomTabBar(
+                        items = bottomNavItems,
+                        selectedId = selectedTab,
+                        onSelect = { tabId ->
+                            if (tabId == "matches" && selectedTab != "matches") {
+                                matchesSubFilter = "all"
+                            }
+                            if (tabId == "more" && selectedTab != "more") {
+                                moreSubTab = "share"
+                            }
+                            selectedTab = tabId
+                        },
+                        applyNavigationBarInsets = false
+                    )
+                    IosPersistentFooter()
+                }
             }
         }
     ) { innerPadding ->
@@ -330,6 +354,8 @@ fun MosslApp(modifier: Modifier = Modifier) {
                     standings = standings,
                     currentWeek = currentWeek,
                     seasonName = seasonName,
+                    archiveCount = seasonArchives.size,
+                    onOpenArchive = { showSeasonArchiveDialog = true },
                     onRenameSeason = { newName ->
                         viewModel.updateSeasonName(newName)
                         showToast("Season renamed to ${normalizeSeasonName(newName)} ✓")
@@ -363,7 +389,10 @@ fun MosslApp(modifier: Modifier = Modifier) {
                 )
                 "standings" -> StandingsView(
                     standings = standings,
-                    seasonName = seasonName
+                    seasonName = seasonName,
+                    archiveCount = seasonArchives.size,
+                    onOpenArchive = { showSeasonArchiveDialog = true },
+                    onTeamClick = { row, rank -> selectedClubForProfile = row to rank }
                 )
                 "stats" -> StatsView(
                     scorers = stats.first,
@@ -372,9 +401,19 @@ fun MosslApp(modifier: Modifier = Modifier) {
                     motms = stats.third.second,
                     matches = matches,
                     teams = teams,
+                    standings = standings,
+                    currentWeek = currentWeek,
                     seasonName = seasonName,
                     onAddScorer = { name, team, goals -> viewModel.addGoalScorer(name, team, goals) },
                     onAdjustScorerGoals = { name, team, newGoals -> viewModel.setOrDeleteBaseScorer(name, team, newGoals) },
+                    onRescheduleMatch = { matchId, newDateStr, clearPostponed ->
+                        viewModel.rescheduleMatch(matchId, newDateStr, clearPostponed)
+                        showToast("Fixture rescheduled to $newDateStr ✓")
+                    },
+                    onMatchClick = { match ->
+                        matchForDetailsIdx = match
+                        showMatchDetailsDialog = true
+                    },
                     onNavigate = { navigateTo(it) }
                 )
                 "more" -> Column(modifier = Modifier.fillMaxSize()) {
@@ -425,6 +464,7 @@ fun MosslApp(modifier: Modifier = Modifier) {
                             )
                             "referees" -> RefereesView(
                                 referees = referees,
+                                matches = matches,
                                 onAddReferee = { viewModel.addReferee(it) },
                                 onRemoveReferee = { viewModel.removeReferee(it) }
                             )
@@ -465,11 +505,6 @@ fun MosslApp(modifier: Modifier = Modifier) {
                                             showToast("Invalid JSON schema. Ensure it is a valid MOSSL backup.")
                                         }
                                     }
-                                },
-                                onReloadMidSeason = {
-                                    viewModel.preloadMidSeasonData(force = true)
-                                    showToast("Official 2026 Season (Wks 1-33 Results & 34-38 Fixtures) loaded")
-                                    selectedTab = "dashboard"
                                 },
                                 showToast = { showToast(it) }
                             )
@@ -515,7 +550,10 @@ fun MosslApp(modifier: Modifier = Modifier) {
                             showToast("Please fill in all blanks")
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = TurfGreenPrimary)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
                 ) {
                     Text("Save")
                 }
@@ -528,8 +566,12 @@ fun MosslApp(modifier: Modifier = Modifier) {
         )
     }
 
-    // Modal Assign Referee Picker Dialog
+    // Modal Assign Referee Picker Dialog (with season workload & same-week clash warning)
     if (showAssignRefDialog && matchForRefIdx != null) {
+        val destructiveAccent = MosslThemeColors.destructive()
+        val warningAccent = MosslThemeColors.postponed()
+        var pendingClashRef by remember(matchForRefIdx) { mutableStateOf<Pair<RefereeEntity, MatchEntity>?>(null) }
+
         AlertDialog(
             onDismissRequest = { showAssignRefDialog = false },
             title = { Text("Assign Match Official") },
@@ -541,9 +583,9 @@ fun MosslApp(modifier: Modifier = Modifier) {
                         style = MaterialTheme.typography.bodyLarge
                     )
                     Text(
-                        text = "🏟️ Ground: ${matchForRefIdx!!.venue}",
+                        text = "🏟️ Ground: ${matchForRefIdx!!.venue} • Week ${matchForRefIdx!!.week}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.Gray
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
@@ -551,14 +593,14 @@ fun MosslApp(modifier: Modifier = Modifier) {
                     if (referees.isEmpty()) {
                         Text(
                             text = "No match officials mapped. Go to Refs tab to register verified personnel.",
-                            color = Color.Red,
+                            color = destructiveAccent,
                             fontSize = 13.sp
                         )
                     } else {
                         Text(text = "Assign certified official from panel:", style = MaterialTheme.typography.bodyMedium)
                         Column(
                             modifier = Modifier
-                                .heightIn(max = 240.dp)
+                                .heightIn(max = 260.dp)
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -568,14 +610,17 @@ fun MosslApp(modifier: Modifier = Modifier) {
                                     showAssignRefDialog = false
                                     showToast("Match official unassigned ✓")
                                 },
-                                colors = CardDefaults.cardColors(containerColor = Color.LightGray.copy(alpha = 0.3f)),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                                ),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
                                     "❌ Unassign / Remove Official",
                                     modifier = Modifier.padding(10.dp),
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
 
@@ -585,22 +630,24 @@ fun MosslApp(modifier: Modifier = Modifier) {
                             referees.forEach { ref ->
                                 val idSelected = currentMatch.refereeId == ref.id
                                 val alreadyAssignedMatch = sameWeekMatches.find { it.id != currentMatch.id && it.refereeId == ref.id }
-                                val isBlocked = alreadyAssignedMatch != null
+                                val isClash = alreadyAssignedMatch != null
+                                val seasonMatchCount = matches.count { it.refereeId == ref.id }
 
                                 Card(
                                     onClick = {
-                                        if (isBlocked) {
-                                            showToast("⚠️ ${ref.name} is already allocated to ${alreadyAssignedMatch!!.homeTeamName} vs ${alreadyAssignedMatch.awayTeamName} in Week ${currentMatch.week}. (Rule: 1 game per referee per week)")
+                                        if (isClash) {
+                                            pendingClashRef = ref to alreadyAssignedMatch!!
                                         } else {
                                             viewModel.assignReferee(currentMatch.id, ref.id)
                                             showAssignRefDialog = false
                                             showToast("Official assigned ✓")
                                         }
                                     },
+                                    border = if (isClash) androidx.compose.foundation.BorderStroke(1.dp, warningAccent.copy(alpha = 0.5f)) else null,
                                     colors = CardDefaults.cardColors(
                                         containerColor = when {
-                                            idSelected -> LightTurfGreen
-                                            isBlocked -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                            idSelected -> MaterialTheme.colorScheme.primaryContainer
+                                            isClash -> warningAccent.copy(alpha = 0.10f)
                                             else -> MaterialTheme.colorScheme.surfaceVariant
                                         }
                                     ),
@@ -614,32 +661,62 @@ fun MosslApp(modifier: Modifier = Modifier) {
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = ref.name,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (isBlocked) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface
-                                            )
-                                            if (isBlocked) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
                                                 Text(
-                                                    text = "⛔ Booked: ${alreadyAssignedMatch!!.homeTeamName} vs ${alreadyAssignedMatch.awayTeamName}",
+                                                    text = ref.name,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = when {
+                                                        idSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                                                        else -> MaterialTheme.colorScheme.onSurface
+                                                    }
+                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
+                                                ) {
+                                                    Text(
+                                                        text = "$seasonMatchCount games",
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                            if (isClash) {
+                                                Text(
+                                                    text = "⚠️ Clash Wk ${currentMatch.week}: ${alreadyAssignedMatch!!.homeTeamName} vs ${alreadyAssignedMatch.awayTeamName}",
                                                     fontSize = 10.sp,
-                                                    color = Color.Red.copy(alpha = 0.8f),
-                                                    fontWeight = FontWeight.Medium
+                                                    color = destructiveAccent,
+                                                    fontWeight = FontWeight.SemiBold
                                                 )
                                             } else if (!idSelected) {
                                                 Text(
                                                     text = "🟢 Available for Week ${currentMatch.week}",
                                                     fontSize = 10.sp,
-                                                    color = TurfGreenPrimary,
+                                                    color = MaterialTheme.colorScheme.primary,
                                                     fontWeight = FontWeight.Medium
                                                 )
                                             }
                                         }
                                         if (idSelected) {
-                                            Text("✔️ Active", color = TurfGreenPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                        } else if (isBlocked) {
-                                            Text("1 Game/Wk", color = Color.Red.copy(alpha = 0.7f), fontWeight = FontWeight.SemiBold, fontSize = 10.sp)
+                                            Text(
+                                                "✔️ Active",
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp
+                                            )
+                                        } else if (isClash) {
+                                            Text(
+                                                "⚠️ Clash",
+                                                color = destructiveAccent,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.5.sp
+                                            )
                                         }
                                     }
                                 }
@@ -655,6 +732,38 @@ fun MosslApp(modifier: Modifier = Modifier) {
                 }
             }
         )
+
+        if (pendingClashRef != null) {
+            val (clashRef, existingMatch) = pendingClashRef!!
+            AlertDialog(
+                onDismissRequest = { pendingClashRef = null },
+                title = { Text("⚠️ Referee Clash Warning", fontWeight = FontWeight.Bold) },
+                text = {
+                    Text(
+                        "${clashRef.name} is already assigned to ${existingMatch.homeTeamName} vs ${existingMatch.awayTeamName} in Week ${matchForRefIdx!!.week}.\n\nAssigning them here will remove them from that match to enforce 1 game per referee per matchweek.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            viewModel.assignReferee(matchForRefIdx!!.id, clashRef.id)
+                            pendingClashRef = null
+                            showAssignRefDialog = false
+                            showToast("⚠️ Reassigned ${clashRef.name} to this match ✓")
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = warningAccent)
+                    ) {
+                        Text("Reassign Anyway", fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingClashRef = null }) {
+                        Text("Keep Existing")
+                    }
+                }
+            )
+        }
     }
 
     // Modal Enter Score Card Dialog (compact iOS Cupertino sheet/modal)
@@ -663,7 +772,7 @@ fun MosslApp(modifier: Modifier = Modifier) {
         EnterResultDialog(
             match = m,
             onDismiss = { showEnterResultDialog = false },
-            onSave = { hg, ag, isAbandoned, abandonedMin, isPostponed, isNoResult, scorers, yellows, reds, motm ->
+            onSave = { hg, ag, isAbandoned, abandonedMin, isPostponed, isNoResult, isWalkover, scorers, yellows, reds, motm ->
                 viewModel.saveMatchResult(
                     matchId = m.id,
                     hGoals = hg,
@@ -672,6 +781,7 @@ fun MosslApp(modifier: Modifier = Modifier) {
                     abandonedMinute = abandonedMin,
                     isPostponed = isPostponed,
                     isNoResult = isNoResult,
+                    isWalkover = isWalkover,
                     scorers = scorers,
                     yellows = yellows,
                     reds = reds,
@@ -682,6 +792,7 @@ fun MosslApp(modifier: Modifier = Modifier) {
                     when {
                         isPostponed -> "Match marked as Postponed ✓"
                         isNoResult -> "Match recorded as No Result (0 pts) ✓"
+                        isWalkover -> "Walkover recorded (3 goals, 3 pts) ✓"
                         isAbandoned -> "Abandoned match record saved ✓"
                         else -> "Game results updated ✓"
                     }
@@ -734,6 +845,36 @@ fun MosslApp(modifier: Modifier = Modifier) {
             }
         )
     }
+
+    // Club Profile Sheet Dialog (from Standings)
+    if (selectedClubForProfile != null) {
+        val (clubRow, clubRank) = selectedClubForProfile!!
+        ClubProfileDialog(
+            standing = clubRow,
+            rank = clubRank,
+            teams = teams,
+            matches = matches,
+            allScorers = stats.first,
+            onDismiss = { selectedClubForProfile = null },
+            onMatchClick = { m ->
+                selectedClubForProfile = null
+                matchForDetailsIdx = m
+                showMatchDetailsDialog = true
+            }
+        )
+    }
+
+    // Season Archive & Past Champions Dialog
+    if (showSeasonArchiveDialog) {
+        SeasonArchiveDialog(
+            archives = seasonArchives,
+            onDeleteArchive = { archiveId ->
+                viewModel.deleteSeasonArchive(archiveId)
+                showToast("Archived season removed")
+            },
+            onDismiss = { showSeasonArchiveDialog = false }
+        )
+    }
 }
 
 // parsing line helper lists
@@ -778,6 +919,8 @@ fun DashboardView(
     standings: List<StandingRow>,
     currentWeek: Int,
     seasonName: String = DEFAULT_SEASON_NAME,
+    archiveCount: Int = 0,
+    onOpenArchive: () -> Unit = {},
     onRenameSeason: (String) -> Unit = {},
     onStartNewSeason: (String, String) -> Unit = { _, _ -> },
     onNavigate: (String) -> Unit,
@@ -876,21 +1019,48 @@ fun DashboardView(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDarkTheme) 0.55f else 0.75f),
-                            border = androidx.compose.foundation.BorderStroke(
-                                0.5.dp,
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Text(
-                                text = "${teams.size}/20 Clubs • Wk $currentWeek",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDarkTheme) 0.55f else 0.75f),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    0.5.dp,
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                                )
+                            ) {
+                                Text(
+                                    text = "${teams.size}/20 • Wk $currentWeek",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+
+                            Surface(
+                                onClick = onOpenArchive,
+                                shape = CircleShape,
+                                color = MosslThemeColors.gold().copy(alpha = if (isDarkTheme) 0.18f else 0.14f),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    0.6.dp,
+                                    MosslThemeColors.gold().copy(alpha = 0.4f)
+                                ),
+                                modifier = Modifier.testTag("home_archive_button")
+                            ) {
+                                Text(
+                                    text = if (archiveCount > 0) "📜 $archiveCount" else "📜 Archive",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MosslThemeColors.gold(),
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
                         }
 
                         Button(
@@ -903,19 +1073,19 @@ fun DashboardView(
                                 }
                             },
                             shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = TurfGreenPrimary,
-                                contentColor = Color.White
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("home_start_new_season_button")
                         ) {
                             Text(
-                                text = "Start New Season",
+                                text = "New Season",
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
+                                fontSize = 11.5.sp
                             )
                         }
                     }
@@ -941,6 +1111,8 @@ fun DashboardView(
                             title = "Matches",
                             subtitle = "Week $currentWeek",
                             verticalPadding = tileVerticalPad,
+                            iconTint = if (isDarkTheme) Color(0xFF60A5FA) else Color(0xFF0061A4),
+                            iconBgColor = (if (isDarkTheme) Color(0xFF60A5FA) else Color(0xFF0061A4)).copy(alpha = 0.15f),
                             onClick = { onNavigate("matches") },
                             testTag = "quick_action_matches",
                             modifier = Modifier.weight(1f)
@@ -955,6 +1127,8 @@ fun DashboardView(
                             title = "Log Results",
                             subtitle = "Scores & Cards",
                             verticalPadding = tileVerticalPad,
+                            iconTint = if (isDarkTheme) Color(0xFF4ADE80) else Color(0xFF15803D),
+                            iconBgColor = (if (isDarkTheme) Color(0xFF4ADE80) else Color(0xFF15803D)).copy(alpha = 0.15f),
                             onClick = { onNavigate("results") },
                             testTag = "quick_action_results",
                             modifier = Modifier.weight(1f)
@@ -973,6 +1147,8 @@ fun DashboardView(
                             title = "Stats & Scorers",
                             subtitle = "Rankings",
                             verticalPadding = tileVerticalPad,
+                            iconTint = if (isDarkTheme) Color(0xFFFFD54F) else Color(0xFFD97706),
+                            iconBgColor = (if (isDarkTheme) Color(0xFFFFD54F) else Color(0xFFD97706)).copy(alpha = 0.16f),
                             onClick = { onNavigate("stats") },
                             testTag = "quick_action_stats",
                             modifier = Modifier.weight(1f)
@@ -987,6 +1163,8 @@ fun DashboardView(
                             title = "Clubs & Refs",
                             subtitle = "${teams.size}/20 Clubs",
                             verticalPadding = tileVerticalPad,
+                            iconTint = if (isDarkTheme) Color(0xFFA78BFA) else Color(0xFF6D28D9),
+                            iconBgColor = (if (isDarkTheme) Color(0xFFA78BFA) else Color(0xFF6D28D9)).copy(alpha = 0.15f),
                             onClick = { onNavigate("teams") },
                             testTag = "quick_action_teams",
                             modifier = Modifier.weight(1f)
@@ -1005,6 +1183,8 @@ fun DashboardView(
                             title = "Upload Text",
                             subtitle = "Import Updates",
                             verticalPadding = tileVerticalPad,
+                            iconTint = if (isDarkTheme) Color(0xFF22D3EE) else Color(0xFF0E7490),
+                            iconBgColor = (if (isDarkTheme) Color(0xFF22D3EE) else Color(0xFF0E7490)).copy(alpha = 0.15f),
                             onClick = { onNavigate("upload") },
                             testTag = "quick_action_upload",
                             modifier = Modifier.weight(1f)
@@ -1019,6 +1199,8 @@ fun DashboardView(
                             title = "Share & Backup",
                             subtitle = "WhatsApp & JSON",
                             verticalPadding = tileVerticalPad,
+                            iconTint = if (isDarkTheme) Color(0xFFFB7185) else Color(0xFFBE123C),
+                            iconBgColor = (if (isDarkTheme) Color(0xFFFB7185) else Color(0xFFBE123C)).copy(alpha = 0.15f),
                             onClick = { onNavigate("share") },
                             testTag = "quick_action_share",
                             modifier = Modifier.weight(1f)
@@ -1226,7 +1408,7 @@ fun DashboardView(
                                             )
                                         }
 
-                                        val ptsTint = if (isDarkTheme) zoneStyle.accentColor else TurfGreenPrimary
+                                        val ptsTint = if (isDarkTheme) zoneStyle.accentColor else MaterialTheme.colorScheme.primary
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
                                             color = ptsTint.copy(alpha = if (isDarkTheme) 0.18f else 0.12f),
@@ -1335,6 +1517,12 @@ fun DashboardView(
                                 Text("• GW 20–38: Reverse fixtures (Home ↔ Away swapped)", style = MaterialTheme.typography.labelSmall)
                                 Text("• 19 Home / 19 Away (max 2 in a row; zero HHH/AAA)", style = MaterialTheme.typography.labelSmall)
                                 Text(
+                                    "• Current season standings & Golden Boot are auto-archived before reset",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MosslThemeColors.gold(),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
                                     if (prereqs.sharedGroundPairs.isEmpty()) "• Shared grounds: none detected"
                                     else "• ${prereqs.sharedGroundPairs.size} shared-ground pairs separated every week (1H/1A)",
                                     style = MaterialTheme.typography.labelSmall,
@@ -1361,14 +1549,12 @@ fun DashboardView(
                                 .fillMaxWidth()
                                 .testTag("start_season_dialog_name_input")
                         )
-                        OutlinedTextField(
-                            value = draftStartDate,
-                            onValueChange = { draftStartDate = it },
-                            label = { Text("Opening Saturday (YYYY-MM-DD)") },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("start_season_dialog_date_input")
+                        LeagueDatePickerField(
+                            selectedDateStr = draftStartDate,
+                            onDateSelected = { draftStartDate = it },
+                            label = "Opening Saturday (Select Date)",
+                            modifier = Modifier.fillMaxWidth(),
+                            fieldTestTag = "start_season_dialog_date_input"
                         )
                     }
                 },
@@ -1470,7 +1656,9 @@ fun DashboardQuickActionTile(
     verticalPadding: androidx.compose.ui.unit.Dp,
     onClick: () -> Unit,
     testTag: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    iconTint: Color = MaterialTheme.colorScheme.primary,
+    iconBgColor: Color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
 ) {
     Row(
         modifier = modifier
@@ -1483,15 +1671,15 @@ fun DashboardQuickActionTile(
     ) {
         Surface(
             shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-            modifier = Modifier.size(28.dp)
+            color = iconBgColor,
+            modifier = Modifier.size(30.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = icon,
                     contentDescription = title,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(15.dp)
+                    tint = iconTint,
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
@@ -1511,6 +1699,94 @@ fun DashboardQuickActionTile(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LeagueDatePickerField(
+    selectedDateStr: String,
+    onDateSelected: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    fieldTestTag: String = "league_date_picker_field"
+) {
+    var showDatePicker by remember { mutableStateOf(false) }
+    val displayFormatted = remember(selectedDateStr) {
+        val friendly = formatDate(selectedDateStr)
+        if (friendly.isNotBlank() && friendly != selectedDateStr) "$selectedDateStr ($friendly)" else selectedDateStr
+    }
+
+    Box(modifier = modifier) {
+        OutlinedTextField(
+            value = displayFormatted,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            trailingIcon = {
+                IconButton(
+                    onClick = { showDatePicker = true },
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = IosIcons.CalendarFilled,
+                        contentDescription = "Open Calendar",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(fieldTestTag)
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clickable { showDatePicker = true }
+        )
+    }
+
+    if (showDatePicker) {
+        val initialMillis = remember(selectedDateStr) {
+            try {
+                val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("UTC")
+                }
+                sdf.parse(selectedDateStr)?.time
+            } catch (_: Exception) {
+                null
+            } ?: System.currentTimeMillis()
+        }
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                                timeZone = TimeZone.getTimeZone("UTC")
+                            }
+                            onDateSelected(sdf.format(Date(millis)))
+                        }
+                        showDatePicker = false
+                    },
+                    modifier = Modifier.testTag("${fieldTestTag}_confirm")
+                ) {
+                    Text("Select Date", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text("Cancel")
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
         }
     }
 }
@@ -1590,18 +1866,25 @@ fun TeamsView(
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("➕ Register Representative Club", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                OutlinedTextField(
-                    value = teamName,
-                    onValueChange = { teamName = it },
-                    label = { Text("Team / Club Name") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = homeGround,
-                    onValueChange = { homeGround = it },
-                    label = { Text("Designated Home Ground") },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = teamName,
+                        onValueChange = { teamName = it },
+                        label = { Text("Team / Club Name", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = homeGround,
+                        onValueChange = { homeGround = it },
+                        label = { Text("Home Ground", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 Button(
                     onClick = {
                         if (teamName.isNotBlank() && homeGround.isNotBlank()) {
@@ -1745,13 +2028,12 @@ fun TeamsView(
                             )
                         }
                     }
-                    OutlinedTextField(
-                        value = startDateStr,
-                        onValueChange = { startDateStr = it },
-                        label = { Text("League Starting Date (Saturday YYYY-MM-DD)") },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("generate_fixtures_date_input")
+                    LeagueDatePickerField(
+                        selectedDateStr = startDateStr,
+                        onDateSelected = { startDateStr = it },
+                        label = "League Starting Date (Calendar)",
+                        modifier = Modifier.fillMaxWidth(),
+                        fieldTestTag = "generate_fixtures_date_input"
                     )
                     Button(
                         onClick = {
@@ -1764,7 +2046,7 @@ fun TeamsView(
                                     showToast("⚠️ $resolvedName generated, but a ground has 3+ clubs so clashes cannot be fully avoided.")
                                 }
                             } else {
-                                showToast("❌ Invalid date. Use the YYYY-MM-DD pattern.")
+                                showToast("❌ Invalid date. Please select a starting date from the calendar.")
                             }
                         },
                         modifier = Modifier
@@ -1787,7 +2069,7 @@ fun TeamsView(
             modifier = Modifier.padding(top = 4.dp)
         )
 
-        // Team lists grid
+        // Team lists 2 x 2 grid
         if (teams.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -1795,51 +2077,127 @@ fun TeamsView(
                     .padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text("Zero representative clubs. Use the block above to add.", color = Color.Gray, fontSize = 13.sp)
+                Text("Zero representative clubs. Use the block above to add.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             }
         } else {
-            teams.forEachIndexed { idx, team ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    border = androidx.compose.foundation.BorderStroke(
-                        width = 1.dp,
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.05f)
-                            )
-                        )
-                    ),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))
-                ) {
+            val destructiveAccent = MosslThemeColors.destructive()
+            val isDark = MosslThemeColors.isDark()
+            val pinColor = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
+            val editColor = if (isDark) Color(0xFF60A5FA) else Color(0xFF0061A4)
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                teams.chunked(2).forEachIndexed { rowIdx, pair ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${idx + 1}. ${team.name}",
-                                fontWeight = FontWeight.Bold,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "🏟️ Home Ground: ${team.ground}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        pair.forEachIndexed { colIdx, team ->
+                            val teamNum = rowIdx * 2 + colIdx + 1
+                            Card(
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(18.dp),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    width = 1.dp,
+                                    brush = Brush.linearGradient(
+                                        colors = listOf(
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.14f)
+                                        )
+                                    )
+                                ),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f))
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            modifier = Modifier.size(22.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = "$teamNum",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = team.name,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = IosIcons.MapPin,
+                                            contentDescription = "Home Ground",
+                                            tint = pinColor,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = team.ground,
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        IconButton(
+                                            onClick = { onEditClick(team) },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                IosIcons.Pencil,
+                                                contentDescription = "Edit Club",
+                                                tint = editColor,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onRemoveClick(team) },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                IosIcons.Trash,
+                                                contentDescription = "Delete Club",
+                                                tint = destructiveAccent,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            IconButton(onClick = { onEditClick(team) }) {
-                                Icon(IosIcons.Pencil, contentDescription = "Edit Club", tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
-                            }
-                            IconButton(onClick = { onRemoveClick(team) }) {
-                                Icon(IosIcons.Trash, contentDescription = "Delete Club", tint = Color.Red, modifier = Modifier.size(18.dp))
-                            }
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -1891,6 +2249,17 @@ fun formatSingleFixtureShareMessage(
 
 *#MOSSL for Socializing*
         """.trimIndent()
+    } else if (m.isWalkover) {
+        val walkoverScoreline = formatWalkoverShareScoreline(m)
+        return """
+*🇿🇼 $leagueHeader 🇿🇼*
+
+*WK ${m.week}  Results  ~$dateText*
+
+*$walkoverScoreline*$refLine
+
+*#MOSSL for Socializing*
+        """.trimIndent()
     } else if (m.isAbandoned) {
         val scorePart = if (m.hGoals != null && m.aGoals != null) "${m.homeTeamName} ${m.hGoals} vs ${m.awayTeamName} ${m.aGoals}" else "${m.homeTeamName} vs ${m.awayTeamName}"
         val minPart = if (m.abandonedMinute != null) "Abandoned ${m.abandonedMinute}'" else "Abandoned"
@@ -1936,6 +2305,16 @@ fun formatSingleFixtureShareMessage(
     """.trimIndent()
 }
 
+fun formatWalkoverShareScoreline(m: MatchEntity): String {
+    val hg = m.hGoals ?: 0
+    val ag = m.aGoals ?: 0
+    return when {
+        m.isHomeWalkoverDefault -> "${m.homeTeamName} (Walkover) $hg vs ${m.awayTeamName} $ag"
+        m.isAwayWalkoverDefault -> "${m.homeTeamName} $hg vs ${m.awayTeamName} (Walkover) $ag"
+        else -> "${m.homeTeamName} $hg vs ${m.awayTeamName} $ag (Walkover)"
+    }
+}
+
 fun formatDetailedMatchShareMessage(
     m: MatchEntity,
     refName: String?,
@@ -1953,7 +2332,9 @@ fun formatDetailedMatchShareMessage(
     }
     sb.append("\n")
 
-    if (m.isAbandoned) {
+    if (m.isWalkover) {
+        sb.append("🛡️ *RESULT (WALKOVER): ${formatWalkoverShareScoreline(m)}*\n\n")
+    } else if (m.isAbandoned) {
         val scorePart = if (m.hGoals != null && m.aGoals != null) "${m.homeTeamName} ${m.hGoals} vs ${m.awayTeamName} ${m.aGoals}" else "${m.homeTeamName} vs ${m.awayTeamName}"
         val minPart = if (m.abandonedMinute != null) "Abandoned at ${m.abandonedMinute}'" else "Match Abandoned"
         sb.append("⚠️ *$scorePart ($minPart)*\n\n")
@@ -2026,6 +2407,15 @@ fun MatchDetailsDialog(
     val reds = remember(match.redsRaw) { MatchConverters.stringToCards(match.redsRaw) }
     var showClearConfirm by remember(match.id) { mutableStateOf(false) }
 
+    val isDark = MosslThemeColors.isDark()
+    val primaryAccent = MaterialTheme.colorScheme.primary
+    val walkoverColor = MosslThemeColors.walkover()
+    val abandonedColor = MosslThemeColors.abandoned()
+    val postponedColor = MosslThemeColors.postponed()
+    val noResultColor = MosslThemeColors.noResult()
+    val destructiveColor = MosslThemeColors.destructive()
+    val goldColor = MosslThemeColors.gold()
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -2041,7 +2431,7 @@ fun MatchDetailsDialog(
                 width = 1.dp,
                 brush = Brush.linearGradient(
                     listOf(
-                        TurfGreenPrimary.copy(alpha = 0.6f),
+                        primaryAccent.copy(alpha = 0.6f),
                         MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
                     )
                 )
@@ -2066,15 +2456,15 @@ fun MatchDetailsDialog(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .background(TurfGreenPrimary.copy(alpha = 0.15f), shape = RoundedCornerShape(6.dp))
-                                    .border(0.5.dp, TurfGreenPrimary.copy(alpha = 0.4f), shape = RoundedCornerShape(6.dp))
+                                    .background(primaryAccent.copy(alpha = 0.15f), shape = RoundedCornerShape(6.dp))
+                                    .border(0.5.dp, primaryAccent.copy(alpha = 0.4f), shape = RoundedCornerShape(6.dp))
                                     .padding(horizontal = 7.dp, vertical = 2.dp)
                             ) {
                                 Text(
                                     text = "WEEK ${match.week}",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = TurfGreenPrimary
+                                    color = primaryAccent
                                 )
                             }
                             Text(
@@ -2157,23 +2547,26 @@ fun MatchDetailsDialog(
                                         textAlign = TextAlign.Center
                                     )
                                     Text(
-                                        text = "Home",
+                                        text = if (match.isHomeWalkoverDefault) "WALKOVER (Did not fulfil)" else "Home",
                                         fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                        fontWeight = if (match.isHomeWalkoverDefault) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (match.isHomeWalkoverDefault) walkoverColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        textAlign = TextAlign.Center
                                     )
                                 }
 
                                 // Score / Status Center Pill
-                                val detailsHasScore = match.isStandardResult || (match.isAbandoned && match.hGoals != null && match.aGoals != null)
+                                val detailsHasScore = match.isStandardResult || match.isWalkover || (match.isAbandoned && match.hGoals != null && match.aGoals != null)
                                 Box(
                                     modifier = Modifier
                                         .padding(horizontal = 8.dp)
                                         .background(
                                             when {
-                                                match.isAbandoned -> Color.Red.copy(alpha = 0.15f)
-                                                match.isPostponed -> Color(0xFFE65100).copy(alpha = 0.14f)
-                                                match.isNoResult -> TurfGreenTertiary.copy(alpha = 0.16f)
-                                                isPlayed -> TurfGreenPrimary.copy(alpha = 0.15f)
+                                                match.isAbandoned -> abandonedColor.copy(alpha = 0.15f)
+                                                match.isPostponed -> postponedColor.copy(alpha = 0.14f)
+                                                match.isNoResult -> noResultColor.copy(alpha = 0.16f)
+                                                match.isWalkover -> walkoverColor.copy(alpha = 0.15f)
+                                                isPlayed -> primaryAccent.copy(alpha = 0.15f)
                                                 else -> MaterialTheme.colorScheme.surface
                                             },
                                             shape = RoundedCornerShape(14.dp)
@@ -2181,10 +2574,11 @@ fun MatchDetailsDialog(
                                         .border(
                                             1.dp,
                                             when {
-                                                match.isAbandoned -> Color.Red.copy(alpha = 0.5f)
-                                                match.isPostponed -> Color(0xFFE65100).copy(alpha = 0.5f)
-                                                match.isNoResult -> TurfGreenTertiary.copy(alpha = 0.5f)
-                                                isPlayed -> TurfGreenPrimary.copy(alpha = 0.5f)
+                                                match.isAbandoned -> abandonedColor.copy(alpha = 0.5f)
+                                                match.isPostponed -> postponedColor.copy(alpha = 0.5f)
+                                                match.isNoResult -> noResultColor.copy(alpha = 0.5f)
+                                                match.isWalkover -> walkoverColor.copy(alpha = 0.5f)
+                                                isPlayed -> primaryAccent.copy(alpha = 0.5f)
                                                 else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
                                             },
                                             shape = RoundedCornerShape(14.dp)
@@ -2198,16 +2592,18 @@ fun MatchDetailsDialog(
                                                 match.isAbandoned -> if (match.hGoals != null && match.aGoals != null) "${match.hGoals} - ${match.aGoals}" else "ABD"
                                                 match.isPostponed -> "PPD"
                                                 match.isNoResult -> "N/R"
+                                                match.isWalkover -> "${match.hGoals ?: 0} - ${match.aGoals ?: 0}"
                                                 isPlayed -> "${match.hGoals} - ${match.aGoals}"
                                                 else -> "VS"
                                             },
                                             fontWeight = FontWeight.Black,
                                             fontSize = if (detailsHasScore) 20.sp else 16.sp,
                                             color = when {
-                                                match.isAbandoned -> Color.Red
-                                                match.isPostponed -> Color(0xFFE65100)
-                                                match.isNoResult -> TurfGreenTertiary
-                                                isPlayed -> TurfGreenPrimary
+                                                match.isAbandoned -> abandonedColor
+                                                match.isPostponed -> postponedColor
+                                                match.isNoResult -> noResultColor
+                                                match.isWalkover -> walkoverColor
+                                                isPlayed -> primaryAccent
                                                 else -> MaterialTheme.colorScheme.onSurface
                                             }
                                         )
@@ -2216,6 +2612,7 @@ fun MatchDetailsDialog(
                                                 match.isAbandoned -> if (match.abandonedMinute != null) "Abandoned (${match.abandonedMinute}')" else "Abandoned"
                                                 match.isPostponed -> "Postponed"
                                                 match.isNoResult -> "No Result • 0 Pts"
+                                                match.isWalkover -> "Walkover • 3 Pts"
                                                 isPlayed -> "Full Time"
                                                 else -> "3:00 PM"
                                             },
@@ -2239,9 +2636,11 @@ fun MatchDetailsDialog(
                                         textAlign = TextAlign.Center
                                     )
                                     Text(
-                                        text = "Away",
+                                        text = if (match.isAwayWalkoverDefault) "WALKOVER (Did not fulfil)" else "Away",
                                         fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                        fontWeight = if (match.isAwayWalkoverDefault) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (match.isAwayWalkoverDefault) walkoverColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        textAlign = TextAlign.Center
                                     )
                                 }
                             }
@@ -2284,7 +2683,7 @@ fun MatchDetailsDialog(
                                     Icon(
                                         imageVector = IosIcons.PersonBadge,
                                         contentDescription = "Referee",
-                                        tint = if (assignedOfficial != null) MaterialTheme.colorScheme.secondary else Color.Gray,
+                                        tint = if (assignedOfficial != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
@@ -2292,7 +2691,7 @@ fun MatchDetailsDialog(
                                         text = if (assignedOfficial != null) "Ref: $assignedOfficial" else "Ref: Unassigned ✏️",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (assignedOfficial != null) MaterialTheme.colorScheme.secondary else Color.Gray
+                                        color = if (assignedOfficial != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -2304,8 +2703,8 @@ fun MatchDetailsDialog(
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = AccentGold.copy(alpha = 0.12f)),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, AccentGold.copy(alpha = 0.4f))
+                            colors = CardDefaults.cardColors(containerColor = goldColor.copy(alpha = 0.12f)),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, goldColor.copy(alpha = 0.4f))
                         ) {
                             Row(
                                 modifier = Modifier
@@ -2317,7 +2716,7 @@ fun MatchDetailsDialog(
                                 Box(
                                     modifier = Modifier
                                         .size(36.dp)
-                                        .background(AccentGold.copy(alpha = 0.2f), shape = CircleShape),
+                                        .background(goldColor.copy(alpha = 0.2f), shape = CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text("⭐", fontSize = 18.sp)
@@ -2327,7 +2726,7 @@ fun MatchDetailsDialog(
                                         text = "MAN OF THE MATCH",
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFB78103),
+                                        color = goldColor,
                                         letterSpacing = 0.5.sp
                                     )
                                     Text(
@@ -2374,14 +2773,14 @@ fun MatchDetailsDialog(
                                 if (scorers.isNotEmpty()) {
                                     Box(
                                         modifier = Modifier
-                                            .background(TurfGreenPrimary.copy(alpha = 0.15f), shape = RoundedCornerShape(12.dp))
+                                            .background(primaryAccent.copy(alpha = 0.15f), shape = RoundedCornerShape(12.dp))
                                             .padding(horizontal = 8.dp, vertical = 2.dp)
                                     ) {
                                         Text(
                                             text = "${scorers.size} Goal${if (scorers.size > 1) "s" else ""}",
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = TurfGreenPrimary
+                                            color = primaryAccent
                                         )
                                     }
                                 }
@@ -2393,6 +2792,7 @@ fun MatchDetailsDialog(
                                 val emptyScorersMsg = when {
                                     match.isPostponed -> "Match postponed — awaiting rescheduled date."
                                     match.isNoResult -> "Match recorded as No Result (0 pts both, no replay)."
+                                    match.isWalkover -> "Walkover awarded (3 goals, 3 points) — ${match.walkoverDefaultingTeamName ?: "opposing club"} did not fulfil fixture."
                                     match.isAbandoned -> "No individual scorer names logged prior to abandonment."
                                     isPlayed -> "No individual scorer names logged for this match scoreline."
                                     else -> "No goals recorded yet (Match pending)."
@@ -2435,14 +2835,14 @@ fun MatchDetailsDialog(
                                         if (s.minute.isNotBlank()) {
                                             Box(
                                                 modifier = Modifier
-                                                    .background(TurfGreenPrimary.copy(alpha = 0.2f), shape = RoundedCornerShape(6.dp))
+                                                    .background(primaryAccent.copy(alpha = 0.2f), shape = RoundedCornerShape(6.dp))
                                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                                             ) {
                                                 Text(
                                                     text = "${s.minute}'",
                                                     fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.ExtraBold,
-                                                    color = TurfGreenPrimary
+                                                    color = primaryAccent
                                                 )
                                             }
                                         }
@@ -2486,30 +2886,30 @@ fun MatchDetailsDialog(
                                     if (yellows.isNotEmpty()) {
                                         Box(
                                             modifier = Modifier
-                                                .background(Color(0xFFFFF9C4), shape = RoundedCornerShape(6.dp))
-                                                .border(0.5.dp, Color(0xFFFBC02D), shape = RoundedCornerShape(6.dp))
+                                                .background(if (isDark) Color(0xFF42360A) else Color(0xFFFFF9C4), shape = RoundedCornerShape(6.dp))
+                                                .border(0.5.dp, Color(0xFFFBC02D).copy(alpha = if (isDark) 0.6f else 1f), shape = RoundedCornerShape(6.dp))
                                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                                         ) {
                                             Text(
                                                 text = "${yellows.size} 🟨",
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF7F6000)
+                                                color = if (isDark) Color(0xFFFFEB3B) else Color(0xFF7F6000)
                                             )
                                         }
                                     }
                                     if (reds.isNotEmpty()) {
                                         Box(
                                             modifier = Modifier
-                                                .background(Color(0xFFFFEBEE), shape = RoundedCornerShape(6.dp))
-                                                .border(0.5.dp, Color(0xFFE53935), shape = RoundedCornerShape(6.dp))
+                                                .background(if (isDark) Color(0xFF4A1215) else Color(0xFFFFEBEE), shape = RoundedCornerShape(6.dp))
+                                                .border(0.5.dp, Color(0xFFE53935).copy(alpha = if (isDark) 0.65f else 1f), shape = RoundedCornerShape(6.dp))
                                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                                         ) {
                                             Text(
                                                 text = "${reds.size} 🟥",
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color(0xFFB71C1C)
+                                                color = if (isDark) Color(0xFFFF8A80) else Color(0xFFB71C1C)
                                             )
                                         }
                                     }
@@ -2519,17 +2919,18 @@ fun MatchDetailsDialog(
                             HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.1f))
 
                             if (yellows.isEmpty() && reds.isEmpty()) {
-                                val cleanPlay = isPlayed && !match.isPostponed && !match.isNoResult
+                                val cleanPlay = isPlayed && !match.isPostponed && !match.isNoResult && !match.isWalkover
                                 val emptyCardsMsg = when {
                                     match.isPostponed -> "Match postponed — no disciplinary bookings recorded."
                                     match.isNoResult -> "No disciplinary bookings recorded (Match not fulfilled)."
+                                    match.isWalkover -> "No disciplinary bookings recorded (Walkover)."
                                     cleanPlay -> "🟢 Clean Fair Play: 0 cards recorded in this match."
                                     else -> "No disciplinary bookings recorded."
                                 }
                                 Text(
                                     text = emptyCardsMsg,
                                     fontSize = 11.5.sp,
-                                    color = if (cleanPlay) TurfGreenPrimary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    color = if (cleanPlay) MosslThemeColors.positive() else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                                     fontWeight = if (cleanPlay) FontWeight.SemiBold else FontWeight.Normal,
                                     modifier = Modifier.padding(vertical = 4.dp)
                                 )
@@ -2540,15 +2941,15 @@ fun MatchDetailsDialog(
                                         text = "Yellow Cards (${yellows.size})",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF9E7700),
+                                        color = if (isDark) Color(0xFFFFD54F) else Color(0xFF9E7700),
                                         modifier = Modifier.padding(top = 2.dp)
                                     )
                                     yellows.forEach { c ->
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .background(Color(0xFFFFFDE7), shape = RoundedCornerShape(8.dp))
-                                                .border(0.5.dp, Color(0xFFFFF59D), shape = RoundedCornerShape(8.dp))
+                                                .background(if (isDark) Color(0xFF332908) else Color(0xFFFFFDE7), shape = RoundedCornerShape(8.dp))
+                                                .border(0.5.dp, if (isDark) Color(0xFFFBC02D).copy(alpha = 0.38f) else Color(0xFFFFF59D), shape = RoundedCornerShape(8.dp))
                                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
@@ -2562,7 +2963,7 @@ fun MatchDetailsDialog(
                                                     text = c.name,
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 12.sp,
-                                                    color = Color(0xFF3E2723)
+                                                    color = if (isDark) Color(0xFFFFF8E1) else Color(0xFF3E2723)
                                                 )
                                             }
                                             if (c.team.isNotBlank()) {
@@ -2570,7 +2971,7 @@ fun MatchDetailsDialog(
                                                     text = c.team,
                                                     fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = Color(0xFF5D4037)
+                                                    color = if (isDark) Color(0xFFFFE082) else Color(0xFF5D4037)
                                                 )
                                             }
                                         }
@@ -2583,15 +2984,15 @@ fun MatchDetailsDialog(
                                         text = "Red Cards (${reds.size})",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFC62828),
+                                        color = destructiveColor,
                                         modifier = Modifier.padding(top = 4.dp)
                                     )
                                     reds.forEach { c ->
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .background(Color(0xFFFFEBEE), shape = RoundedCornerShape(8.dp))
-                                                .border(0.5.dp, Color(0xFFFFCDD2), shape = RoundedCornerShape(8.dp))
+                                                .background(if (isDark) Color(0xFF3D1418) else Color(0xFFFFEBEE), shape = RoundedCornerShape(8.dp))
+                                                .border(0.5.dp, if (isDark) Color(0xFFEF5350).copy(alpha = 0.4f) else Color(0xFFFFCDD2), shape = RoundedCornerShape(8.dp))
                                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
@@ -2605,7 +3006,7 @@ fun MatchDetailsDialog(
                                                     text = c.name,
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 12.sp,
-                                                    color = Color(0xFFB71C1C)
+                                                    color = if (isDark) Color(0xFFFFCDD2) else Color(0xFFB71C1C)
                                                 )
                                             }
                                             if (c.team.isNotBlank()) {
@@ -2613,7 +3014,7 @@ fun MatchDetailsDialog(
                                                     text = c.team,
                                                     fontSize = 10.5.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = Color(0xFFC62828)
+                                                    color = if (isDark) Color(0xFFEF9A9A) else Color(0xFFC62828)
                                                 )
                                             }
                                         }
@@ -2635,7 +3036,10 @@ fun MatchDetailsDialog(
                         Button(
                             onClick = { onEditResult(match) },
                             modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = TurfGreenPrimary),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = primaryAccent,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
                             shape = RoundedCornerShape(14.dp)
                         ) {
                             Icon(imageVector = IosIcons.Pencil, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -2658,15 +3062,15 @@ fun MatchDetailsDialog(
                         }
                     }
 
-                    if (isPlayed || match.isAbandoned || match.isPostponed || match.isNoResult || scorers.isNotEmpty() || yellows.isNotEmpty() || reds.isNotEmpty() || match.motm.isNotBlank()) {
+                    if (isPlayed || match.isAbandoned || match.isPostponed || match.isNoResult || match.isWalkover || scorers.isNotEmpty() || yellows.isNotEmpty() || reds.isNotEmpty() || match.motm.isNotBlank()) {
                         OutlinedButton(
                             onClick = { showClearConfirm = true },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("details_clear_score_btn"),
                             shape = RoundedCornerShape(12.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.Red.copy(alpha = 0.45f)),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red)
+                            border = androidx.compose.foundation.BorderStroke(1.dp, destructiveColor.copy(alpha = 0.45f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = destructiveColor)
                         ) {
                             Icon(imageVector = IosIcons.ArrowCounterClockwise, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -2694,7 +3098,10 @@ fun MatchDetailsDialog(
                         showClearConfirm = false
                         onClearScore(match)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = destructiveColor,
+                        contentColor = Color.White
+                    )
                 ) {
                     Text("Clear Score", fontWeight = FontWeight.Bold)
                 }
@@ -2815,7 +3222,10 @@ fun getTablePositionZoneStyle(
 @Composable
 fun StandingsView(
     standings: List<StandingRow>,
-    seasonName: String = DEFAULT_SEASON_NAME
+    seasonName: String = DEFAULT_SEASON_NAME,
+    archiveCount: Int = 0,
+    onOpenArchive: () -> Unit = {},
+    onTeamClick: ((StandingRow, Int) -> Unit)? = null
 ) {
     var showGoalsForAgainst by rememberSaveable { mutableStateOf(false) }
     var expandedTeamId by remember { mutableStateOf<Int?>(null) }
@@ -2927,32 +3337,56 @@ fun StandingsView(
                     }
                 }
 
-                if (!isWideScreen) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Surface(
-                        onClick = { showGoalsForAgainst = !showGoalsForAgainst },
+                        onClick = onOpenArchive,
                         shape = CircleShape,
-                        color = if (showGoalsForAgainst) {
-                            primaryHighlight.copy(alpha = 0.18f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                        },
+                        color = MosslThemeColors.gold().copy(alpha = if (isDarkTheme) 0.16f else 0.12f),
                         border = androidx.compose.foundation.BorderStroke(
                             0.5.dp,
-                            if (showGoalsForAgainst) {
-                                primaryHighlight.copy(alpha = 0.45f)
-                            } else {
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                            }
+                            MosslThemeColors.gold().copy(alpha = 0.45f)
                         ),
-                        modifier = Modifier.testTag("standings_gf_ga_toggle")
+                        modifier = Modifier.testTag("standings_archive_btn")
                     ) {
                         Text(
-                            text = if (showGoalsForAgainst) "Compact" else "+ GF/GA",
+                            text = if (archiveCount > 0) "📜 $archiveCount" else "📜 Archive",
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (showGoalsForAgainst) primaryHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = MosslThemeColors.gold(),
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
+                    }
+
+                    if (!isWideScreen) {
+                        Surface(
+                            onClick = { showGoalsForAgainst = !showGoalsForAgainst },
+                            shape = CircleShape,
+                            color = if (showGoalsForAgainst) {
+                                primaryHighlight.copy(alpha = 0.18f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                            },
+                            border = androidx.compose.foundation.BorderStroke(
+                                0.5.dp,
+                                if (showGoalsForAgainst) {
+                                    primaryHighlight.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                }
+                            ),
+                            modifier = Modifier.testTag("standings_gf_ga_toggle")
+                        ) {
+                            Text(
+                                text = if (showGoalsForAgainst) "Compact" else "+ GF/GA",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (showGoalsForAgainst) primaryHighlight else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -3044,8 +3478,13 @@ fun StandingsView(
                                             }
                                         )
                                         .clickable {
-                                            expandedTeamId = if (isExpanded) null else s.teamId
+                                            if (onTeamClick != null) {
+                                                onTeamClick(s, position)
+                                            } else {
+                                                expandedTeamId = if (isExpanded) null else s.teamId
+                                            }
                                         }
+                                        .testTag("standings_row_${s.teamId}")
                                         .padding(horizontal = 3.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -3244,9 +3683,13 @@ fun StatsView(
     motms: List<MotmStat>,
     matches: List<MatchEntity> = emptyList(),
     teams: List<TeamEntity> = emptyList(),
+    standings: List<StandingRow> = emptyList(),
+    currentWeek: Int = 1,
     seasonName: String = DEFAULT_SEASON_NAME,
     onAddScorer: ((String, String, Int) -> Unit)? = null,
     onAdjustScorerGoals: ((String, String, Int) -> Unit)? = null,
+    onRescheduleMatch: ((Int, String, Boolean) -> Unit)? = null,
+    onMatchClick: ((MatchEntity) -> Unit)? = null,
     onNavigate: ((String) -> Unit)? = null
 ) {
     var statSubTab by remember { mutableStateOf("scorers") }
@@ -3272,7 +3715,7 @@ fun StatsView(
                 "yellow" to "Yellows",
                 "red" to "Reds",
                 "motm" to "MOTM",
-                "clubs" to "Clubs"
+                "games_in_hand" to "In Hand"
             ),
             selectedOption = statSubTab,
             onOptionSelected = { statSubTab = it }
@@ -3320,6 +3763,9 @@ fun StatsView(
                         )
                     }
 
+                    val primaryAccent = MaterialTheme.colorScheme.primary
+                    val goldAccent = MosslThemeColors.gold()
+
                     // KPI Statistics Summary Strip
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -3336,7 +3782,7 @@ fun StatsView(
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("⚽ Total Goals", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("$totalGoalsLogged", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TurfGreenPrimary)
+                                Text("$totalGoalsLogged", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = primaryAccent)
                             }
                             VerticalDivider(modifier = Modifier.height(28.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -3346,7 +3792,7 @@ fun StatsView(
                             VerticalDivider(modifier = Modifier.height(28.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("👑 Leader", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("${goldenBootLeader?.goals ?: 0} Gls", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AccentGold)
+                                Text("${goldenBootLeader?.goals ?: 0} Gls", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = goldAccent)
                             }
                         }
                     }
@@ -3396,7 +3842,10 @@ fun StatsView(
                                 onClick = { showAddScorerDialog = true },
                                 modifier = Modifier.weight(0.7f),
                                 shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = TurfGreenPrimary)
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = primaryAccent,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                )
                             ) {
                                 Text("➕ Log Scorer", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
@@ -3443,8 +3892,8 @@ fun StatsView(
                                 label = { Text(label, fontSize = 11.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) },
                                 shape = RoundedCornerShape(12.dp),
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = TurfGreenPrimary.copy(alpha = 0.2f),
-                                    selectedLabelColor = TurfGreenPrimary
+                                    selectedContainerColor = primaryAccent.copy(alpha = 0.2f),
+                                    selectedLabelColor = primaryAccent
                                 )
                             )
                         }
@@ -3551,7 +4000,7 @@ fun StatsView(
                             "🏆 Ranked Scorers Leaderboard",
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.titleMedium,
-                            color = TurfGreenPrimary
+                            color = primaryAccent
                         )
                         Text(
                             "${filteredScorers.size} players",
@@ -3597,9 +4046,9 @@ fun StatsView(
                     }
                 }
                 "yellow" -> {
-                    Text("🟨 Yellow Card Tally", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, color = AccentGold)
+                    Text("🟨 Yellow Card Tally", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, color = MosslThemeColors.gold())
                     if (yellows.isEmpty()) {
-                        Text("Zero yellow cards given.", color = Color.Gray, fontSize = 12.sp)
+                        Text("Zero yellow cards given.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     } else {
                         yellows.forEachIndexed { i, c ->
                             StatRowListItem(rank = i + 1, name = c.name, subtitle = c.team, countLabel = "🟨 ${c.count}")
@@ -3607,9 +4056,9 @@ fun StatsView(
                     }
                 }
                 "red" -> {
-                    Text("🟥 Red Card Tally", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, color = Color.Red)
+                    Text("🟥 Red Card Tally", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, color = MosslThemeColors.destructive())
                     if (reds.isEmpty()) {
-                        Text("Zero red cards given.", color = Color.Gray, fontSize = 12.sp)
+                        Text("Zero red cards given.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     } else {
                         reds.forEachIndexed { i, c ->
                             StatRowListItem(rank = i + 1, name = c.name, subtitle = c.team, countLabel = "🟥 ${c.count}")
@@ -3617,17 +4066,25 @@ fun StatsView(
                     }
                 }
                 "motm" -> {
-                    Text("⭐ Man of the Match Winners", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, color = TurfGreenPrimary)
+                    Text("⭐ Man of the Match Winners", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                     if (motms.isEmpty()) {
-                        Text("Zero awards given.", color = Color.Gray, fontSize = 12.sp)
+                        Text("Zero awards given.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                     } else {
                         motms.forEachIndexed { i, m ->
                             StatRowListItem(rank = i + 1, name = m.name, subtitle = "", countLabel = "${m.awards} Awards")
                         }
                     }
                 }
-                "clubs" -> {
-                    ClubGoalMatrixView(scorers = scorers, teams = teams)
+                "games_in_hand" -> {
+                    GamesInHandView(
+                        matches = matches,
+                        teams = teams,
+                        standings = standings,
+                        currentWeek = currentWeek,
+                        seasonName = seasonName,
+                        onRescheduleMatch = onRescheduleMatch,
+                        onMatchClick = onMatchClick
+                    )
                 }
             }
         }
@@ -3675,6 +4132,9 @@ fun TopScorersPodiumSection(
 ) {
     if (topScorers.isEmpty()) return
 
+    val podiumGold = Color(0xFFFFD54F)
+    val podiumEmerald = Color(0xFF4ADE80)
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -3683,7 +4143,7 @@ fun TopScorersPodiumSection(
         ),
         border = androidx.compose.foundation.BorderStroke(
             1.5.dp,
-            Brush.verticalGradient(listOf(AccentGold, TurfGreenPrimary.copy(alpha = 0.4f)))
+            Brush.verticalGradient(listOf(podiumGold, podiumEmerald.copy(alpha = 0.45f)))
         )
     ) {
         Column(
@@ -3698,13 +4158,13 @@ fun TopScorersPodiumSection(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("👑", fontSize = 18.sp)
-                    Text("Golden Boot Race Podium", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AccentGold)
+                    Text("Golden Boot Race Podium", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = podiumGold)
                 }
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = AccentGold.copy(alpha = 0.2f)
+                    color = podiumGold.copy(alpha = 0.2f)
                 ) {
-                    Text(extractSeasonBadgeLabel(seasonName), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = AccentGold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                    Text(extractSeasonBadgeLabel(seasonName), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = podiumGold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
                 }
             }
 
@@ -3735,7 +4195,7 @@ fun TopScorersPodiumSection(
                     rank = 1,
                     scorer = topScorers[0],
                     medalEmoji = "🥇",
-                    badgeColor = AccentGold,
+                    badgeColor = podiumGold,
                     columnHeight = 145.dp,
                     isChampion = true,
                     modifier = Modifier.weight(1.15f),
@@ -3772,13 +4232,14 @@ fun PodiumColumn(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val podiumGold = Color(0xFFFFD54F)
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = if (isChampion) AccentGold.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.05f),
+        color = if (isChampion) podiumGold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f),
         border = androidx.compose.foundation.BorderStroke(
             1.dp,
-            if (isChampion) AccentGold.copy(alpha = 0.6f) else badgeColor.copy(alpha = 0.3f)
+            if (isChampion) podiumGold.copy(alpha = 0.65f) else badgeColor.copy(alpha = 0.35f)
         ),
         modifier = modifier
     ) {
@@ -3809,13 +4270,13 @@ fun PodiumColumn(
             )
             Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = if (isChampion) AccentGold else badgeColor.copy(alpha = 0.8f)
+                color = if (isChampion) podiumGold else badgeColor.copy(alpha = 0.85f)
             ) {
                 Text(
                     "${scorer.goals} Gls",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Black,
-                    color = if (isChampion) Color(0xFF1B5E20) else Color.Black,
+                    color = if (isChampion) Color(0xFF0D2316) else Color.Black,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
@@ -3835,6 +4296,8 @@ fun TopScorerRankCard(
     onClick: () -> Unit
 ) {
     val progress = if (maxGoals > 0) (scorer.goals.toFloat() / maxGoals.toFloat()).coerceIn(0.05f, 1f) else 0.5f
+    val primaryAccent = MaterialTheme.colorScheme.primary
+    val goldAccent = MosslThemeColors.gold()
 
     Card(
         modifier = Modifier
@@ -3844,7 +4307,7 @@ fun TopScorerRankCard(
         border = androidx.compose.foundation.BorderStroke(
             width = if (isGoldenBoot) 1.5.dp else 1.dp,
             brush = if (isGoldenBoot) {
-                Brush.linearGradient(listOf(AccentGold, AccentGold.copy(alpha = 0.4f)))
+                Brush.linearGradient(listOf(goldAccent, goldAccent.copy(alpha = 0.4f)))
             } else {
                 Brush.linearGradient(
                     colors = listOf(
@@ -3855,7 +4318,7 @@ fun TopScorerRankCard(
             }
         ),
         colors = CardDefaults.cardColors(
-            containerColor = if (isGoldenBoot) AccentGold.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+            containerColor = if (isGoldenBoot) goldAccent.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
         )
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -3866,8 +4329,8 @@ fun TopScorerRankCard(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     val rankBadgeColor = when (rank) {
-                        1 -> AccentGold
-                        2 -> Color(0xFF9E9E9E)
+                        1 -> TrophyGold
+                        2 -> Color(0xFF78909C)
                         3 -> Color(0xFFCD7F32)
                         else -> MaterialTheme.colorScheme.surfaceVariant
                     }
@@ -3920,17 +4383,17 @@ fun TopScorerRankCard(
 
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = if (isGoldenBoot) AccentGold.copy(alpha = 0.2f) else TurfGreenPrimary.copy(alpha = 0.15f),
+                    color = if (isGoldenBoot) goldAccent.copy(alpha = 0.16f) else primaryAccent.copy(alpha = 0.15f),
                     border = androidx.compose.foundation.BorderStroke(
                         1.dp,
-                        if (isGoldenBoot) AccentGold.copy(alpha = 0.4f) else TurfGreenPrimary.copy(alpha = 0.3f)
+                        if (isGoldenBoot) goldAccent.copy(alpha = 0.45f) else primaryAccent.copy(alpha = 0.3f)
                     )
                 ) {
                     Text(
                         text = "${scorer.goals} ⚽ Goals",
                         fontWeight = FontWeight.Black,
                         fontSize = 12.sp,
-                        color = if (isGoldenBoot) Color(0xFFB8860B) else TurfGreenPrimary,
+                        color = if (isGoldenBoot) goldAccent else primaryAccent,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
@@ -3956,8 +4419,8 @@ fun TopScorerRankCard(
                             .fillMaxWidth(fraction = progress)
                             .background(
                                 Brush.horizontalGradient(
-                                    if (isGoldenBoot) listOf(AccentGold, Color(0xFFFFD54F))
-                                    else listOf(TurfGreenPrimary, TurfGreenSecondary)
+                                    if (isGoldenBoot) listOf(TrophyGold, Color(0xFFFFD54F))
+                                    else listOf(primaryAccent, MaterialTheme.colorScheme.secondary)
                                 )
                             )
                     )
@@ -3988,6 +4451,9 @@ fun PlayerScoringDetailsDialog(
     val clipboardManager = LocalClipboardManager.current
     var showAdjustDialog by remember(scorer) { mutableStateOf(false) }
     var adjustedGoalsStr by remember(scorer) { mutableStateOf(scorer.goals.toString()) }
+    val primaryAccent = MaterialTheme.colorScheme.primary
+    val goldAccent = MosslThemeColors.gold()
+    val destructiveAccent = MosslThemeColors.destructive()
 
     // Find all matches where this player scored in scorersRaw
     val scoredMatches = remember(scorer, matches) {
@@ -4006,7 +4472,7 @@ fun PlayerScoringDetailsDialog(
                 .padding(16.dp),
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = androidx.compose.foundation.BorderStroke(1.5.dp, TurfGreenPrimary.copy(alpha = 0.5f))
+            border = androidx.compose.foundation.BorderStroke(1.5.dp, primaryAccent.copy(alpha = 0.5f))
         ) {
             Column(
                 modifier = Modifier
@@ -4045,21 +4511,21 @@ fun PlayerScoringDetailsDialog(
                     Card(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = TurfGreenPrimary.copy(alpha = 0.1f))
+                        colors = CardDefaults.cardColors(containerColor = primaryAccent.copy(alpha = 0.1f))
                     ) {
                         Column(
                             modifier = Modifier.padding(10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text("Total Goals", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("${scorer.goals}", fontSize = 20.sp, fontWeight = FontWeight.Black, color = TurfGreenPrimary)
+                            Text("${scorer.goals}", fontSize = 20.sp, fontWeight = FontWeight.Black, color = primaryAccent)
                         }
                     }
 
                     Card(
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(containerColor = AccentGold.copy(alpha = 0.1f))
+                        colors = CardDefaults.cardColors(containerColor = goldAccent.copy(alpha = 0.12f))
                     ) {
                         Column(
                             modifier = Modifier.padding(10.dp),
@@ -4070,7 +4536,7 @@ fun PlayerScoringDetailsDialog(
                                 if (scorer.goals >= 10) "Golden Boot" else "Contender",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = AccentGold,
+                                color = goldAccent,
                                 maxLines = 1
                             )
                         }
@@ -4108,14 +4574,14 @@ fun PlayerScoringDetailsDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column {
-                                    Text("Week ${match.week}", fontSize = 10.sp, color = TurfGreenPrimary, fontWeight = FontWeight.Bold)
+                                    Text("Week ${match.week}", fontSize = 10.sp, color = primaryAccent, fontWeight = FontWeight.Bold)
                                     Text("${match.homeTeamName} ${match.hGoals ?: 0} - ${match.aGoals ?: 0} ${match.awayTeamName}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
-                                    color = TurfGreenPrimary.copy(alpha = 0.15f)
+                                    color = primaryAccent.copy(alpha = 0.15f)
                                 ) {
-                                    Text("⚽ Scored", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TurfGreenPrimary, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                    Text("⚽ Scored", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = primaryAccent, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                                 }
                             }
                         }
@@ -4137,7 +4603,10 @@ fun PlayerScoringDetailsDialog(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = TurfGreenPrimary)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = primaryAccent,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
                 ) {
                     Text("📤 Share Player Record")
                 }
@@ -4147,8 +4616,8 @@ fun PlayerScoringDetailsDialog(
                         onClick = { showAdjustDialog = true },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.Red.copy(alpha = 0.45f)),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red)
+                        border = androidx.compose.foundation.BorderStroke(1.dp, destructiveAccent.copy(alpha = 0.45f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = destructiveAccent)
                     ) {
                         Icon(IosIcons.ArrowCounterClockwise, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -4185,7 +4654,10 @@ fun PlayerScoringDetailsDialog(
                         showAdjustDialog = false
                         onAdjustGoals(valInt)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = TurfGreenPrimary)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = primaryAccent,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    )
                 ) {
                     Text("Save Tally")
                 }
@@ -4196,7 +4668,7 @@ fun PlayerScoringDetailsDialog(
                         showAdjustDialog = false
                         onAdjustGoals(0)
                     },
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color.Red)
+                    colors = ButtonDefaults.textButtonColors(contentColor = destructiveAccent)
                 ) {
                     Text("Clear to 0")
                 }
@@ -4218,6 +4690,7 @@ fun AddGoalScorerDialog(
     var selectedTeam by remember { mutableStateOf(teams.firstOrNull()?.name ?: "GZU FC") }
     var goalsText by remember { mutableStateOf("1") }
     var teamDropdownExpanded by remember { mutableStateOf(false) }
+    val primaryAccent = MaterialTheme.colorScheme.primary
 
     Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -4231,7 +4704,7 @@ fun AddGoalScorerDialog(
                     .padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("➕ Record Goal Scorer", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, color = TurfGreenPrimary)
+                Text("➕ Record Goal Scorer", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, color = primaryAccent)
 
                 OutlinedTextField(
                     value = name,
@@ -4299,7 +4772,10 @@ fun AddGoalScorerDialog(
                             }
                         },
                         enabled = name.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = TurfGreenPrimary),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = primaryAccent,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text("Save Scorer")
@@ -4311,101 +4787,723 @@ fun AddGoalScorerDialog(
 }
 
 // ============================================================
-// CLUB GOAL MATRIX COMPONENT
+// GAMES IN HAND VIEW (POSTPONED, ABANDONED, NOT PLAYED)
 // ============================================================
 @Composable
-fun ClubGoalMatrixView(
-    scorers: List<ScorerStat>,
-    teams: List<TeamEntity>
+fun GamesInHandView(
+    matches: List<MatchEntity>,
+    teams: List<TeamEntity>,
+    standings: List<StandingRow> = emptyList(),
+    currentWeek: Int,
+    seasonName: String = DEFAULT_SEASON_NAME,
+    onRescheduleMatch: ((Int, String, Boolean) -> Unit)? = null,
+    onMatchClick: ((MatchEntity) -> Unit)? = null
 ) {
-    val clubStats = remember(scorers, teams) {
-        val map = mutableMapOf<String, Int>()
-        val topScorerMap = mutableMapOf<String, ScorerStat>()
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
 
-        teams.forEach { map[it.name] = 0 }
-        scorers.forEach { s ->
-            map[s.team] = (map[s.team] ?: 0) + s.goals
-            val currentTop = topScorerMap[s.team]
-            if (currentTop == null || s.goals > currentTop.goals) {
-                topScorerMap[s.team] = s
+    var statusFilter by remember { mutableStateOf("all") } // "all", "postponed", "abandoned", "not_played"
+    var clubFilter by remember { mutableStateOf("ALL") }
+    var clubDropdownExpanded by remember { mutableStateOf(false) }
+    var showClubDebtSection by remember { mutableStateOf(false) }
+    var reschedulingMatch by remember { mutableStateOf<MatchEntity?>(null) }
+
+    val clubDebtList = remember(matches, standings, currentWeek) {
+        computeClubGamesInHandDebt(matches, standings, throughWeek = currentWeek)
+    }
+
+    val gamesInHandSummary = remember(matches, currentWeek) {
+        computeGamesInHand(matches, throughWeek = currentWeek)
+    }
+    val postponedList = gamesInHandSummary.postponed
+    val abandonedList = gamesInHandSummary.abandoned
+    val notPlayedList = gamesInHandSummary.notPlayed
+    val allPendingList = gamesInHandSummary.allGamesInHand
+
+    val clubNames = remember(teams, allPendingList) {
+        val set = teams.map { it.name }.toMutableSet()
+        allPendingList.forEach {
+            set.add(it.homeTeamName)
+            set.add(it.awayTeamName)
+        }
+        listOf("ALL") + set.sorted()
+    }
+
+    val baseList = when (statusFilter) {
+        "postponed" -> postponedList
+        "abandoned" -> abandonedList
+        "not_played" -> notPlayedList
+        else -> allPendingList
+    }
+
+    val filteredGames = remember(baseList, clubFilter) {
+        if (clubFilter == "ALL") baseList
+        else baseList.filter {
+            it.homeTeamName.equals(clubFilter, ignoreCase = true) ||
+                it.awayTeamName.equals(clubFilter, ignoreCase = true)
+        }
+    }
+
+    val primaryAccent = MaterialTheme.colorScheme.primary
+    val postponedColor = MosslThemeColors.postponed()
+    val abandonedColor = MosslThemeColors.abandoned()
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "📅 Games in Hand",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = primaryAccent
+                )
+                Text(
+                    "Week $currentWeek & below (postponed, abandoned, unplayed)",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Surface(
+                shape = CircleShape,
+                color = primaryAccent.copy(alpha = 0.14f),
+                border = androidx.compose.foundation.BorderStroke(0.5.dp, primaryAccent.copy(alpha = 0.35f))
+            ) {
+                Text(
+                    text = "${filteredGames.size} Games",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryAccent,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
             }
         }
 
-        map.toList()
-            .sortedByDescending { it.second }
-            .map { (teamName, totalGoals) ->
-                Triple(teamName, totalGoals, topScorerMap[teamName])
-            }
-    }
-
-    val maxClubGoals = clubStats.maxOfOrNull { it.second } ?: 1
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("📈 Club Scoring Matrix (Goals Breakdown)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, color = TurfGreenPrimary)
-        Text("Total individual player goals aggregated per MOSSL club:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
-        clubStats.forEachIndexed { index, (clubName, totalGoals, topPlayer) ->
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)),
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.15f))
+        // KPI Breakdown Strip
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceAround,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.padding(12.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Postponed", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${postponedList.size}", fontSize = 16.sp, fontWeight = FontWeight.Black, color = postponedColor)
+                }
+                VerticalDivider(modifier = Modifier.height(26.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Abandoned", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${abandonedList.size}", fontSize = 16.sp, fontWeight = FontWeight.Black, color = abandonedColor)
+                }
+                VerticalDivider(modifier = Modifier.height(26.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Not Played", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${notPlayedList.size}", fontSize = 16.sp, fontWeight = FontWeight.Black, color = primaryAccent)
+                }
+            }
+        }
+
+        // Collapsible Per-Club Games in Hand Debt & Max Possible Points Summary
+        if (clubDebtList.isNotEmpty()) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("club_debt_summary_card"),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, primaryAccent.copy(alpha = 0.22f))
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showClubDebtSection = !showClubDebtSection }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (index < 3) AccentGold else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.size(24.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text("${index + 1}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (index < 3) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "📊 Club Debt & Max Possible Points (${clubDebtList.size})",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = primaryAccent
+                            )
+                            Text(
+                                text = "Tap to view games in hand & catch-up points per club",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = if (showClubDebtSection) IosIcons.ChevronUp else IosIcons.ChevronDown,
+                            contentDescription = "Toggle Club Debt Breakdown",
+                            tint = primaryAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+
+                    AnimatedVisibility(visible = showClubDebtSection) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.14f))
+                            clubDebtList.forEach { debt ->
+                                val parts = buildList {
+                                    if (debt.postponedCount > 0) add("${debt.postponedCount} PPD")
+                                    if (debt.abandonedCount > 0) add("${debt.abandonedCount} ABD")
+                                    if (debt.unplayedCount > 0) add("${debt.unplayedCount} Unplayed")
+                                }.joinToString(" • ")
+                                val potentialGain = debt.maxPointsWithGamesInHand - debt.currentPoints
+                                Surface(
+                                    onClick = { clubFilter = debt.teamName },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (clubFilter.equals(debt.teamName, ignoreCase = true)) {
+                                        primaryAccent.copy(alpha = 0.14f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = debt.teamName,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "${debt.totalInHand} in hand ($parts)",
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                text = "Max ${debt.maxPointsWithGamesInHand} pts",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = primaryAccent
+                                            )
+                                            Text(
+                                                text = "Now ${debt.currentPoints} pts (+$potentialGain)",
+                                                fontSize = 9.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                            Text(clubName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = TurfGreenPrimary.copy(alpha = 0.15f)
-                        ) {
-                            Text("$totalGoals Goals", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TurfGreenPrimary, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                         }
                     }
+                }
+            }
+        }
 
-                    if (topPlayer != null) {
+        // Filter chips row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(
+                "all" to "All (${allPendingList.size})",
+                "postponed" to "Postponed (${postponedList.size})",
+                "abandoned" to "Abandoned (${abandonedList.size})",
+                "not_played" to "Not Played (${notPlayedList.size})"
+            ).forEach { (key, label) ->
+                val selected = statusFilter == key
+                FilterChip(
+                    selected = selected,
+                    onClick = { statusFilter = key },
+                    label = { Text(label, fontSize = 11.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = primaryAccent.copy(alpha = 0.2f),
+                        selectedLabelColor = primaryAccent
+                    ),
+                    modifier = Modifier.testTag("games_in_hand_filter_$key")
+                )
+            }
+        }
+
+        // Club selector + Share button row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box {
+                Surface(
+                    onClick = { clubDropdownExpanded = true },
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Text(
-                            "Top Gun: ${topPlayer.name} (${topPlayer.goals} gls)",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 32.dp, top = 2.dp)
+                            text = if (clubFilter == "ALL") "🏢 All Clubs" else "🏢 $clubFilter",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Icon(IosIcons.ChevronDown, contentDescription = "Filter by Club", modifier = Modifier.size(14.dp))
+                    }
+                }
+                DropdownMenu(
+                    expanded = clubDropdownExpanded,
+                    onDismissRequest = { clubDropdownExpanded = false }
+                ) {
+                    clubNames.forEach { club ->
+                        DropdownMenuItem(
+                            text = { Text(if (club == "ALL") "All Clubs" else club, fontSize = 12.sp) },
+                            onClick = {
+                                clubFilter = club
+                                clubDropdownExpanded = false
+                            }
                         )
                     }
+                }
+            }
 
-                    Spacer(modifier = Modifier.height(6.dp))
-                    val progress = if (maxClubGoals > 0) (totalGoals.toFloat() / maxClubGoals.toFloat()).coerceIn(0.05f, 1f) else 0.5f
-                    Box(
+            if (filteredGames.isNotEmpty()) {
+                Button(
+                    onClick = {
+                        val shareText = buildString {
+                            appendLine("📅 *${normalizeSeasonName(seasonName).uppercase()} – GAMES IN HAND (UP TO WK $currentWeek)*")
+                            appendLine("═══════════════════════════════")
+                            filteredGames.forEachIndexed { idx, m ->
+                                val tag = when {
+                                    m.isPostponed -> "Postponed"
+                                    m.isAbandoned -> {
+                                        val score = if (m.hGoals != null && m.aGoals != null) " ${m.hGoals}-${m.aGoals}" else ""
+                                        val min = if (m.abandonedMinute != null) " ${m.abandonedMinute}'" else ""
+                                        "Abandoned$score$min"
+                                    }
+                                    else -> "Not Played"
+                                }
+                                appendLine("${idx + 1}. *WK ${m.week}* (${formatDate(m.dateStr)}): ${m.homeTeamName} vs ${m.awayTeamName} — _${tag}_")
+                            }
+                            appendLine("═══════════════════════════════")
+                            appendLine("${buildSeasonHashtag(seasonName)} #GamesInHand")
+                        }
+                        clipboardManager.setText(AnnotatedString(shareText))
+                        shareTextToApps(context, shareText, "Share MOSSL Games in Hand")
+                        Toast.makeText(context, "Games in Hand list copied!", Toast.LENGTH_SHORT).show()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                ) {
+                    Icon(IosIcons.ShareIos, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("Share List", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (filteredGames.isEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = IosIcons.Checkmark,
+                        contentDescription = null,
+                        tint = MosslThemeColors.positive(),
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Text(
+                        text = "No games in hand through Week $currentWeek!",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "All fixtures up to Week $currentWeek have been completed.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            filteredGames.forEach { m ->
+                val statusLabel = when {
+                    m.isPostponed -> "POSTPONED"
+                    m.isAbandoned -> if (m.abandonedMinute != null) "ABANDONED (${m.abandonedMinute}')" else "ABANDONED"
+                    else -> "NOT PLAYED"
+                }
+                val statusColor = when {
+                    m.isPostponed -> postponedColor
+                    m.isAbandoned -> abandonedColor
+                    else -> primaryAccent
+                }
+                val statusIcon = when {
+                    m.isPostponed -> IosIcons.Clock
+                    m.isAbandoned -> IosIcons.ExclamationTriangle
+                    else -> IosIcons.CalendarOutline
+                }
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (onMatchClick != null) Modifier.clickable { onMatchClick(m) }
+                            else Modifier
+                        )
+                        .testTag("game_in_hand_card_${m.id}"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, statusColor.copy(alpha = 0.28f))
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(fraction = progress)
-                                .background(TurfGreenPrimary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = primaryAccent.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = "WK ${m.week}",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = primaryAccent,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Text(
+                                    text = formatDate(m.dateStr),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = statusColor.copy(alpha = 0.14f),
+                                border = androidx.compose.foundation.BorderStroke(0.5.dp, statusColor.copy(alpha = 0.4f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = statusIcon,
+                                        contentDescription = null,
+                                        tint = statusColor,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = statusLabel,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = statusColor
+                                    )
+                                }
+                            }
+                        }
+
+                        val fixtureLine = if (m.isAbandoned && m.hGoals != null && m.aGoals != null) {
+                            "${m.homeTeamName} ${m.hGoals} vs ${m.aGoals} ${m.awayTeamName}"
+                        } else {
+                            "${m.homeTeamName} vs ${m.awayTeamName}"
+                        }
+                        Text(
+                            text = fixtureLine,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = IosIcons.MapPin,
+                                    contentDescription = "Venue",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = m.venue,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (onRescheduleMatch != null && (m.isPostponed || (!m.isAbandoned && !m.isNoResult && !m.isWalkover && m.hGoals == null))) {
+                                OutlinedButton(
+                                    onClick = { reschedulingMatch = m },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, primaryAccent.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .heightIn(min = 32.dp)
+                                        .testTag("reschedule_match_btn_${m.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = IosIcons.CalendarOutline,
+                                        contentDescription = "Reschedule Match",
+                                        tint = primaryAccent,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Reschedule",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = primaryAccent
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
+
+    reschedulingMatch?.let { target ->
+        if (onRescheduleMatch != null) {
+            RescheduleMatchDialog(
+                match = target,
+                allMatches = matches,
+                onConfirm = { newDateStr, clearPostponed ->
+                    onRescheduleMatch(target.id, newDateStr, clearPostponed)
+                    reschedulingMatch = null
+                },
+                onDismiss = { reschedulingMatch = null }
+            )
+        }
+    }
+}
+
+@Composable
+fun RescheduleMatchDialog(
+    match: MatchEntity,
+    allMatches: List<MatchEntity>,
+    onConfirm: (String, Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val defaultNextSaturday = remember(match.dateStr) {
+        val cal = Calendar.getInstance()
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val daysToSat = (Calendar.SATURDAY - dow + 7) % 7
+        cal.add(Calendar.DAY_OF_YEAR, if (daysToSat == 0) 7 else daysToSat)
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+    }
+    var draftDateStr by remember(match.id) { mutableStateOf(defaultNextSaturday) }
+    var clearPostponedStatus by remember(match.id) { mutableStateOf(true) }
+
+    val conflicts = remember(allMatches, match.id, draftDateStr) {
+        findRescheduleConflicts(allMatches, match, draftDateStr)
+    }
+    val isSaturday = remember(draftDateStr) {
+        try {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val parsed = sdf.parse(draftDateStr)
+            if (parsed != null) {
+                val c = Calendar.getInstance().apply { time = parsed }
+                c.get(Calendar.DAY_OF_WEEK) == Calendar.SATURDAY
+            } else true
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    val warningColor = MosslThemeColors.postponed()
+    val destructiveColor = MosslThemeColors.destructive()
+    val positiveColor = MosslThemeColors.positive()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("📅 Reschedule Fixture", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "WK ${match.week}: ${match.homeTeamName} vs ${match.awayTeamName}",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = "🏟️ Venue: ${match.venue} • Current date: ${formatDate(match.dateStr)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                LeagueDatePickerField(
+                    selectedDateStr = draftDateStr,
+                    onDateSelected = { draftDateStr = it },
+                    label = "New Match Date",
+                    modifier = Modifier.fillMaxWidth(),
+                    fieldTestTag = "reschedule_date_picker_field"
+                )
+
+                if (!isSaturday) {
+                    Text(
+                        text = "ℹ️ Note: Selected date is not a Saturday (midweek catch-up date).",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (conflicts.hasAnyConflict) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = destructiveColor.copy(alpha = 0.10f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, destructiveColor.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reschedule_conflict_warning")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "⚠️ Schedule Clash Detected on ${formatDate(draftDateStr)}",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = destructiveColor
+                            )
+                            conflicts.groundConflicts.forEach { gc ->
+                                Text(
+                                    text = "• Ground clash at ${gc.venue}: WK ${gc.week} ${gc.homeTeamName} vs ${gc.awayTeamName}",
+                                    fontSize = 10.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            conflicts.teamConflicts.forEach { tc ->
+                                Text(
+                                    text = "• Team already playing: WK ${tc.week} ${tc.homeTeamName} vs ${tc.awayTeamName}",
+                                    fontSize = 10.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = positiveColor.copy(alpha = 0.10f),
+                        border = androidx.compose.foundation.BorderStroke(0.5.dp, positiveColor.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "✓ No ground or team clashes found on ${formatDate(draftDateStr)}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = positiveColor,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+
+                if (match.isPostponed) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { clearPostponedStatus = !clearPostponedStatus },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Clear Postponed status (mark Scheduled)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = clearPostponedStatus,
+                            onCheckedChange = { clearPostponedStatus = it }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(draftDateStr.trim(), clearPostponedStatus) },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (conflicts.hasAnyConflict) warningColor else MaterialTheme.colorScheme.primary
+                ),
+                modifier = Modifier.testTag("confirm_reschedule_btn")
+            ) {
+                Text(
+                    text = if (conflicts.hasAnyConflict) "Reschedule Anyway" else "Confirm Date",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable
@@ -4416,13 +5514,14 @@ fun StatRowListItem(
     countLabel: String,
     isGoldenBoot: Boolean = false
 ) {
+    val goldAccent = MosslThemeColors.gold()
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         border = androidx.compose.foundation.BorderStroke(
             width = if (isGoldenBoot) 1.5.dp else 1.dp,
             brush = if (isGoldenBoot) {
-                Brush.linearGradient(listOf(AccentGold, AccentGold.copy(alpha = 0.4f)))
+                Brush.linearGradient(listOf(goldAccent, goldAccent.copy(alpha = 0.4f)))
             } else {
                 Brush.linearGradient(
                     colors = listOf(
@@ -4433,7 +5532,7 @@ fun StatRowListItem(
             }
         ),
         colors = CardDefaults.cardColors(
-            containerColor = if (isGoldenBoot) AccentGold.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
+            containerColor = if (isGoldenBoot) goldAccent.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
         )
     ) {
         Row(
@@ -4445,8 +5544,8 @@ fun StatRowListItem(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                 val rankBadgeColor = when (rank) {
-                    1 -> AccentGold
-                    2 -> Color(0xFF9E9E9E)
+                    1 -> TrophyGold
+                    2 -> Color(0xFF78909C)
                     3 -> Color(0xFFCD7F32)
                     else -> MaterialTheme.colorScheme.surfaceVariant
                 }
@@ -4494,8 +5593,8 @@ fun StatRowListItem(
             Box(
                 modifier = Modifier
                     .background(
-                        if (isGoldenBoot) AccentGold.copy(alpha = 0.2f)
-                        else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                        if (isGoldenBoot) goldAccent.copy(alpha = 0.16f)
+                        else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                         shape = RoundedCornerShape(8.dp)
                     )
                     .padding(horizontal = 8.dp, vertical = 4.dp)
@@ -4504,7 +5603,7 @@ fun StatRowListItem(
                     text = countLabel,
                     fontWeight = FontWeight.Black,
                     fontSize = 12.sp,
-                    color = if (isGoldenBoot) Color(0xFFB8860B) else MaterialTheme.colorScheme.primary
+                    color = if (isGoldenBoot) goldAccent else MaterialTheme.colorScheme.primary
                 )
             }
         }
@@ -4517,10 +5616,22 @@ fun StatRowListItem(
 @Composable
 fun RefereesView(
     referees: List<RefereeEntity>,
+    matches: List<MatchEntity> = emptyList(),
     onAddReferee: (String) -> Unit,
     onRemoveReferee: (RefereeEntity) -> Unit
 ) {
     var refName by remember { mutableStateOf("") }
+    val primaryAccent = MaterialTheme.colorScheme.primary
+    val positiveColor = MosslThemeColors.positive()
+    val warningColor = MosslThemeColors.postponed()
+    val destructiveColor = MosslThemeColors.destructive()
+
+    val assignedMatchesCount = remember(matches) { matches.count { it.refereeId != null } }
+    val sameWeekClashCount = remember(matches) {
+        matches.filter { it.refereeId != null }
+            .groupBy { it.week to it.refereeId!! }
+            .count { it.value.size > 1 }
+    }
 
     Column(
         modifier = Modifier
@@ -4571,7 +5682,43 @@ fun RefereesView(
             }
         }
 
-        Text("Registered Referees Panel", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+        // Workload & Clash Prevention KPI Strip
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.16f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceAround,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Total Refs", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${referees.size}", fontSize = 16.sp, fontWeight = FontWeight.Black, color = primaryAccent)
+                }
+                VerticalDivider(modifier = Modifier.height(26.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Assigned", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("$assignedMatchesCount", fontSize = 16.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.onSurface)
+                }
+                VerticalDivider(modifier = Modifier.height(26.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Wk Clashes", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = "$sameWeekClashCount",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Black,
+                        color = if (sameWeekClashCount > 0) destructiveColor else positiveColor
+                    )
+                }
+            }
+        }
+
+        Text("Registered Referees Panel & Workload", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
 
         if (referees.isEmpty()) {
             Box(
@@ -4584,19 +5731,25 @@ fun RefereesView(
             }
         } else {
             referees.forEach { ref ->
+                val refMatches = matches.filter { it.refereeId == ref.id }
+                val totalMatches = refMatches.size
+                val officiatedCount = refMatches.count { it.hasLoggedOutcome }
+                val scheduledCount = totalMatches - officiatedCount
+                val refClashes = refMatches.groupBy { it.week }.count { it.value.size > 1 }
+
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(20.dp),
                     border = androidx.compose.foundation.BorderStroke(
                         width = 1.dp,
                         brush = Brush.linearGradient(
                             colors = listOf(
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                                if (refClashes > 0) warningColor.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
                                 MaterialTheme.colorScheme.outline.copy(alpha = 0.05f)
                             )
                         )
                     ),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.75f))
                 ) {
                     Row(
                         modifier = Modifier
@@ -4605,9 +5758,43 @@ fun RefereesView(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("🟨 Ref: " + ref.name, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "🟨 ${ref.name}",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (refClashes > 0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = destructiveColor.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = "⚠️ $refClashes Clash",
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = destructiveColor,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "$totalMatches Matches • $officiatedCount Officiated • $scheduledCount Scheduled",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         IconButton(onClick = { onRemoveReferee(ref) }) {
-                            Icon(IosIcons.Trash, contentDescription = "Delete Ref", tint = Color.Red, modifier = Modifier.size(18.dp))
+                            Icon(IosIcons.Trash, contentDescription = "Delete Ref", tint = destructiveColor, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -4662,7 +5849,6 @@ fun ShareView(
     exportBackup: () -> String,
     onExportBackupAsync: ((String) -> Unit) -> Unit = { cb -> cb(exportBackup()) },
     onImportBackup: (String) -> Unit,
-    onReloadMidSeason: () -> Unit,
     showToast: (String) -> Unit
 ) {
     var msgType by remember { mutableStateOf("fixture") }
@@ -4822,6 +6008,7 @@ fun ShareView(
                 val num = i + 1
                 when {
                     m.isStandardResult -> sb.append("*$num.${m.homeTeamName} ${m.hGoals} vs ${m.awayTeamName} ${m.aGoals}*\n")
+                    m.isWalkover -> sb.append("*$num.${formatWalkoverShareScoreline(m)}*\n")
                     m.isAbandoned -> {
                         val scorePart = if (m.hGoals != null && m.aGoals != null) "${m.homeTeamName} ${m.hGoals} vs ${m.awayTeamName} ${m.aGoals}" else "${m.homeTeamName} vs ${m.awayTeamName}"
                         val minPart = if (m.abandonedMinute != null) "Abandoned ${m.abandonedMinute}'" else "Abandoned"
@@ -4841,9 +6028,6 @@ fun ShareView(
             return@LaunchedEffect
         }
     }
-
-    var importText by remember { mutableStateOf("") }
-    var showImportDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -4887,10 +6071,11 @@ fun ShareView(
 
                 val playedCount = remember(matches) { matches.count { it.hasLoggedOutcome } }
                 val refAssignedCount = remember(matches) { matches.count { it.refereeId != null } }
+                val primaryAccent = MaterialTheme.colorScheme.primary
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    border = androidx.compose.foundation.BorderStroke(0.5.dp, TurfGreenPrimary.copy(alpha = 0.3f)),
+                    border = androidx.compose.foundation.BorderStroke(0.5.dp, primaryAccent.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -4901,7 +6086,7 @@ fun ShareView(
                         Icon(
                             imageVector = IosIcons.ShieldCheck,
                             contentDescription = "Backup Verified",
-                            tint = TurfGreenPrimary,
+                            tint = primaryAccent,
                             modifier = Modifier.size(18.dp)
                         )
                         Column {
@@ -4909,7 +6094,7 @@ fun ShareView(
                                 text = "100% Database Coverage Verified",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = TurfGreenPrimary
+                                color = primaryAccent
                             )
                             Text(
                                 text = "${teams.size} Teams • ${matches.size} Matches ($playedCount Results, $refAssignedCount Refs) • ${referees.size} Officials • $dbScorersCount Base Scorers",
@@ -4931,7 +6116,9 @@ fun ShareView(
                         onClick = {
                             createDocLauncher.launch(buildSeasonBackupFileName(seasonName))
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("share_save_to_phone_btn"),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
@@ -4944,7 +6131,9 @@ fun ShareView(
                         onClick = {
                             openDocLauncher.launch(arrayOf("*/*"))
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("share_restore_from_phone_btn"),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.secondary,
                             contentColor = MaterialTheme.colorScheme.onSecondary
@@ -4952,51 +6141,6 @@ fun ShareView(
                     ) {
                         Text("📂 Restore from Phone", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
-                }
-
-                // Divider and Secondary clipboard backup actions
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 4.dp),
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            onExportBackupAsync { backupStr ->
-                                clipboard.setText(AnnotatedString(backupStr))
-                                showToast("🏆 Full backup JSON copied to clipboard!")
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("📋 Copy Token", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    }
-
-                    OutlinedButton(
-                        onClick = { showImportDialog = true },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red.copy(alpha = 0.8f))
-                    ) {
-                        Text("✏️ Paste Token", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-
-                Button(
-                    onClick = {
-                        onReloadMidSeason()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = TurfGreenTertiary,
-                        contentColor = Color.White
-                    )
-                ) {
-                    Text("🔄 Reload Official 2026 Season Data (Wks 1-38)", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -5195,55 +6339,64 @@ fun ShareView(
                         Text("Direct Share", fontWeight = FontWeight.Bold)
                     }
                 }
-            }
-        }
-    }
 
-    // Restore Backup Dialog popup
-    if (showImportDialog) {
-        AlertDialog(
-            onDismissRequest = { showImportDialog = false },
-            title = { Text("Restore League Database") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Paste your pre-formatted MOSSL JSON backup string here. This will overwrite and clean all current team structures, scores, referees, and historical logs with the backup contents.",
-                        fontSize = 12.sp,
-                        color = Color.DarkGray
-                    )
-                    OutlinedTextField(
-                        value = importText,
-                        onValueChange = { importText = it },
-                        label = { Text("Backup JSON String") },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(180.dp),
-                        maxLines = 10
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
+                OutlinedButton(
                     onClick = {
-                        if (importText.isNotBlank()) {
-                            onImportBackup(importText.trim())
-                            showImportDialog = false
-                            importText = ""
-                        } else {
-                            showToast("Please paste valid JSON text first.")
+                        when (msgType) {
+                            "standings" -> shareStandingsImageCard(
+                                context = context,
+                                standings = standings,
+                                currentWeek = currentWeek,
+                                seasonName = seasonName
+                            )
+                            "fixture" -> {
+                                onRecordSharedWeek(msgWeek)
+                                shareMatchweekImageCard(
+                                    context = context,
+                                    matches = matches,
+                                    referees = referees,
+                                    week = msgWeek,
+                                    isResultsMode = false,
+                                    includeReferees = includeReferees,
+                                    seasonName = seasonName
+                                )
+                            }
+                            "results" -> {
+                                onRecordSharedWeek(msgWeek)
+                                shareMatchweekImageCard(
+                                    context = context,
+                                    matches = matches,
+                                    referees = referees,
+                                    week = msgWeek,
+                                    isResultsMode = true,
+                                    includeReferees = includeReferees,
+                                    seasonName = seasonName
+                                )
+                            }
+                            "scorers" -> {
+                                val minGoals = if (scorersFilter == "All Registered Scorers") 1 else 6
+                                val targetScorers = scorers.filter { it.goals >= minGoals }.ifEmpty { scorers }
+                                shareTopScorersImageCard(
+                                    context = context,
+                                    scorers = targetScorers,
+                                    seasonName = seasonName
+                                )
+                            }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("share_image_card_btn"),
+                    shape = RoundedCornerShape(14.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.primary)
                 ) {
-                    Text("Restore Database")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showImportDialog = false }) {
-                    Text("Cancel")
+                    Icon(imageVector = IosIcons.ShareIos, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("🖼️ Share Image Card (PNG)", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
                 }
             }
-        )
+        }
     }
 }
 
@@ -5275,6 +6428,7 @@ fun exportFixturesToCsv(context: Context, matches: List<MatchEntity>, referees: 
                 m.isAbandoned -> if (m.abandonedMinute != null) "Abandoned (${m.abandonedMinute}')" else "Abandoned"
                 m.isPostponed -> "Postponed"
                 m.isNoResult -> "No Result (No Replay)"
+                m.isWalkover -> "Walkover (${m.walkoverDefaultingTeamName ?: ""} did not fulfil)"
                 m.hGoals != null -> "Completed"
                 else -> "Scheduled"
             }
@@ -5299,7 +6453,7 @@ fun exportFixturesToCsv(context: Context, matches: List<MatchEntity>, referees: 
         
         val uri = androidx.core.content.FileProvider.getUriForFile(
             context,
-            "com.aistudio.mossl.pkqrx.fileprovider",
+            "${context.packageName}.fileprovider",
             cacheFile
         )
         

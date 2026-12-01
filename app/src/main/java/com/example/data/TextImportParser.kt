@@ -17,6 +17,7 @@ object TextImportParser {
         val abandonedMinute: Int? = null,
         val isPostponed: Boolean = false,
         val isNoResult: Boolean = false,
+        val isWalkover: Boolean = false,
         val isClearScore: Boolean = false,
         val scorers: List<Scorer> = emptyList(),
         val yellows: List<Card> = emptyList(),
@@ -163,6 +164,7 @@ object TextImportParser {
         // Examples: "Home vs Away (Abandoned 67')", "Home 1 vs Away 0 (Abandoned 67')", "Home vs Away (Postponed)", "Home vs Away (No Result)"
         val statusMatchRegex = Regex("""^(.+?)\s+(?:vs\.?|v|-)\s+(.+?)\s*\((abandoned(?:\s+\d{1,3}'?)?|abd(?:\s+\d{1,3}'?)?|clear|cleared|dpc|overruled|pending|postponed|ppd|no\s*result|nr|forfeit)\)$""", RegexOption.IGNORE_CASE)
         val abandonedWithScoreRegex = Regex("""^(.+?)\s+(\d{1,2})\s*(?:vs\.?|v|-|:)\s*(.+?)\s+(\d{1,2})\s*\((abandoned(?:\s+\d{1,3}'?)?|abd(?:\s+\d{1,3}'?)?)\)$""", RegexOption.IGNORE_CASE)
+        val walkoverRegex = Regex("""^(.+?)(?:\s*\((?:walkover|w/?o)\))?\s+(\d{1,2})\s*(?:\((?:walkover|w/?o)\))?\s*(?:vs\.?|v|-|:)\s*(.+?)(?:\s*\((?:walkover|w/?o)\))?\s+(\d{1,2})(?:\s*\((?:walkover|w/?o)\))?$""", RegexOption.IGNORE_CASE)
 
         fun stripDecorations(line: String): String {
             var s = line.trim()
@@ -354,6 +356,42 @@ object TextImportParser {
                         )
                     )
                     return@forEachIndexed
+                }
+            }
+
+            // 1a-wo. Check Walkover line: e.g. "Home 3 vs Away (Walkover) 0" or "Home (Walkover) 0 vs Away 3"
+            if (cleaned.contains("(walkover)", ignoreCase = true) || cleaned.contains("(w/o)", ignoreCase = true) || cleaned.contains("(wo)", ignoreCase = true)) {
+                val woMatch = walkoverRegex.find(cleaned)
+                if (woMatch != null) {
+                    val tA = resolveTeamName(woMatch.groupValues[1], teams)
+                    val gA = woMatch.groupValues[2].toIntOrNull()
+                    val tB = resolveTeamName(woMatch.groupValues[3], teams)
+                    val gB = woMatch.groupValues[4].toIntOrNull()
+                    if (tA != null && tB != null && gA != null && gB != null) {
+                        val matchPair = findMatchInWeek(activeWeek, tA, tB)
+                        if (matchPair == null) {
+                            warnings.add(ParseWarning(lineNum, trimmed, "No Week $activeWeek fixture found for $tA vs $tB"))
+                            return@forEachIndexed
+                        }
+                        val (m, swapped) = matchPair
+                        val rawH = if (swapped) gB else gA
+                        val rawA = if (swapped) gA else gB
+                        val (finalH, finalA) = if (rawH >= rawA) 3 to 0 else 0 to 3
+                        updates.add(
+                            ParsedMatchUpdate(
+                                matchId = m.id,
+                                week = m.week,
+                                homeTeamName = m.homeTeamName,
+                                awayTeamName = m.awayTeamName,
+                                hGoals = finalH,
+                                aGoals = finalA,
+                                isAbandoned = false,
+                                isWalkover = true,
+                                sourceLine = trimmed
+                            )
+                        )
+                        return@forEachIndexed
+                    }
                 }
             }
 

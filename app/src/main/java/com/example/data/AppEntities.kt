@@ -41,6 +41,7 @@ data class MatchEntity(
     val abandonedMinute: Int? = null,
     val isPostponed: Boolean = false,
     val isNoResult: Boolean = false,
+    val isWalkover: Boolean = false,
     val scorersRaw: String = "", // formatted: "Name,Team,Min;Name,Team,Min"
     val yellowsRaw: String = "",  // formatted: "Name,Team;Name,Team"
     val redsRaw: String = "",     // formatted: "Name,Team;Name,Team"
@@ -48,13 +49,29 @@ data class MatchEntity(
 )
 
 val MatchEntity.isStandardResult: Boolean
-    get() = hGoals != null && aGoals != null && !isAbandoned && !isPostponed && !isNoResult
+    get() = hGoals != null && aGoals != null && !isAbandoned && !isPostponed && !isNoResult && !isWalkover
+
+val MatchEntity.countsForStandingsScoreline: Boolean
+    get() = hGoals != null && aGoals != null && !isPostponed && !isNoResult
 
 val MatchEntity.hasLoggedOutcome: Boolean
-    get() = hGoals != null || isAbandoned || isPostponed || isNoResult
+    get() = hGoals != null || isAbandoned || isPostponed || isNoResult || isWalkover
 
 val MatchEntity.isAwaitingPlay: Boolean
-    get() = (hGoals == null && !isAbandoned && !isNoResult) || isPostponed
+    get() = (hGoals == null && !isAbandoned && !isNoResult && !isWalkover) || isPostponed
+
+val MatchEntity.isHomeWalkoverDefault: Boolean
+    get() = isWalkover && (hGoals ?: 0) < (aGoals ?: 0)
+
+val MatchEntity.isAwayWalkoverDefault: Boolean
+    get() = isWalkover && (aGoals ?: 0) < (hGoals ?: 0)
+
+val MatchEntity.walkoverDefaultingTeamName: String?
+    get() = when {
+        isHomeWalkoverDefault -> homeTeamName
+        isAwayWalkoverDefault -> awayTeamName
+        else -> null
+    }
 
 data class Scorer(val name: String, val team: String, val minute: String)
 data class Card(val name: String, val team: String)
